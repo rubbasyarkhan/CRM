@@ -22,7 +22,87 @@ export function createDatabase(dbPath?: string): DatabaseSync {
       name TEXT NOT NULL,
       email TEXT NOT NULL UNIQUE,
       role TEXT NOT NULL,
-      avatar_color TEXT NOT NULL DEFAULT '#ff5c35'
+      avatar_color TEXT NOT NULL DEFAULT '#ff5c35',
+      password_hash TEXT NOT NULL DEFAULT '',
+      rbac_role TEXT NOT NULL DEFAULT 'rep'
+    );
+
+    CREATE TABLE IF NOT EXISTS workspace_settings (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS sessions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      token_hash TEXT NOT NULL UNIQUE,
+      owner_id INTEGER NOT NULL REFERENCES owners(id) ON DELETE CASCADE,
+      user_agent TEXT NOT NULL DEFAULT '',
+      expires_at TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS api_keys (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      key_prefix TEXT NOT NULL,
+      key_hash TEXT NOT NULL UNIQUE,
+      scopes TEXT NOT NULL DEFAULT 'read:crm,write:crm',
+      owner_id INTEGER REFERENCES owners(id) ON DELETE SET NULL,
+      last_used_at TEXT,
+      revoked_at TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS audit_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      actor_id INTEGER REFERENCES owners(id) ON DELETE SET NULL,
+      actor_name TEXT NOT NULL DEFAULT 'System',
+      action TEXT NOT NULL,
+      resource_type TEXT NOT NULL DEFAULT '',
+      resource_id TEXT NOT NULL DEFAULT '',
+      details TEXT NOT NULL DEFAULT '',
+      ip_address TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS integrations (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      slug TEXT NOT NULL UNIQUE,
+      name TEXT NOT NULL,
+      category TEXT NOT NULL,
+      description TEXT NOT NULL,
+      auth_type TEXT NOT NULL DEFAULT 'oauth2',
+      status TEXT NOT NULL DEFAULT 'disconnected',
+      config_json TEXT NOT NULL DEFAULT '{}',
+      sync_count INTEGER NOT NULL DEFAULT 0,
+      last_synced_at TEXT,
+      connected_at TEXT,
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS webhooks (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      target_url TEXT NOT NULL,
+      events TEXT NOT NULL DEFAULT '*',
+      signing_secret TEXT NOT NULL,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      delivery_count INTEGER NOT NULL DEFAULT 0,
+      last_status INTEGER,
+      last_triggered_at TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS webhook_deliveries (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      webhook_id INTEGER NOT NULL REFERENCES webhooks(id) ON DELETE CASCADE,
+      event_name TEXT NOT NULL,
+      payload_summary TEXT NOT NULL DEFAULT '',
+      signature TEXT NOT NULL DEFAULT '',
+      status_code INTEGER NOT NULL DEFAULT 200,
+      success INTEGER NOT NULL DEFAULT 1,
+      response_note TEXT NOT NULL DEFAULT '',
+      delivered_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
     CREATE TABLE IF NOT EXISTS pipeline_stages (
@@ -164,7 +244,22 @@ export function createDatabase(dbPath?: string): DatabaseSync {
     CREATE INDEX IF NOT EXISTS idx_tickets_status ON tickets(status);
     CREATE INDEX IF NOT EXISTS idx_tasks_due ON tasks(due_date);
     CREATE INDEX IF NOT EXISTS idx_activities_created ON activities(created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_audit_logs_created ON audit_logs(created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_sessions_token ON sessions(token_hash);
+    CREATE INDEX IF NOT EXISTS idx_api_keys_hash ON api_keys(key_hash);
   `)
+
+  // Safe additive migration for pre-existing local SQLite databases
+  const ownerCols = db
+    .prepare('PRAGMA table_info(owners)')
+    .all() as Array<{ name: string }>
+  const colNames = new Set(ownerCols.map((c) => c.name))
+  if (!colNames.has('password_hash')) {
+    db.exec(`ALTER TABLE owners ADD COLUMN password_hash TEXT NOT NULL DEFAULT ''`)
+  }
+  if (!colNames.has('rbac_role')) {
+    db.exec(`ALTER TABLE owners ADD COLUMN rbac_role TEXT NOT NULL DEFAULT 'rep'`)
+  }
 
   return db
 }

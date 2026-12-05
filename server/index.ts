@@ -4,7 +4,13 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createDatabase } from './db.ts'
+import { createSecurityAndIntegrationsRouter } from './integrationsRoutes.ts'
 import { createApiRouter } from './routes.ts'
+import {
+  enforceAuthIfEnabled,
+  resolveAuthMiddleware,
+  securityHeadersMiddleware,
+} from './security.ts'
 import { seedDatabase } from './seed.ts'
 
 export function createApp(dbPath?: string) {
@@ -13,7 +19,8 @@ export function createApp(dbPath?: string) {
 
   const app = express()
   app.set('etag', false)
-  app.use(cors())
+  app.use(securityHeadersMiddleware)
+  app.use(cors({ origin: true, credentials: true }))
   app.use(express.json({ limit: '2mb' }))
 
   app.use('/api', (_req, res, next) => {
@@ -22,6 +29,9 @@ export function createApp(dbPath?: string) {
     next()
   })
 
+  app.use('/api', resolveAuthMiddleware(db))
+  app.use('/api', enforceAuthIfEnabled(db))
+  app.use('/api', createSecurityAndIntegrationsRouter(db))
   app.use('/api', createApiRouter(db))
 
   // Serve built frontend bundle when running in production mode

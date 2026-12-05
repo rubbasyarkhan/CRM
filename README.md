@@ -11,6 +11,8 @@ A complete, working HubSpot-inspired Customer Relationship Management (CRM) plat
 - **Tasks Queue**: Smart tabs (`All`, `Open`, `Due Today`, `Overdue`, `Completed`) with one-click completion and linked record jumps.
 - **Marketing Hub (Email Campaigns)**: Segment contacts by lifecycle stage, launch campaigns with live delivery & engagement metrics, and automatically log campaign touches onto contact timelines.
 - **Operations Hub (Workflow Automation)**: Active/paused trigger → action workflows with live manual and event-driven execution + persistent audit logs.
+- **Integrations Marketplace & Webhooks**: 16 HubSpot-style ecosystem connectors (Gmail, Google Calendar, Microsoft 365, Slack, Stripe, Shopify, Zoom, Twilio, DocuSign, Calendly, Typeform, Google Ads, LinkedIn Ads, Zapier/Make, Jira, GitHub), HMAC-SHA256 signed outbound webhooks, and live Inbound Lead Capture API.
+- **Security & Access Control**: `scrypt` password auth, `HttpOnly` session cookies, RBAC roles, scoped SHA-256 API keys (`pk_live_...`), SSRF protection, rate limiting, strict HTTP security headers, and immutable Security Audit Logs.
 - **Productivity**: Global Cross-Object Command Search (`Cmd/Ctrl + K`), Unified Quick Create (`+`) modal, Pipeline Stage Probability editor, CSV exports, and one-click Demo Data Reset.
 
 ---
@@ -46,5 +48,6 @@ Open `http://localhost:5173` in your browser. The SQLite database (`data/crm.sql
 
 ## Documentation
 
+- [Complete Feature List & HubSpot Integrations Roadmap](docs/FEATURE_LIST_AND_INTEGRATIONS.md)
 - [Architecture, ERD, Parity Matrix & API Spec](docs/CRM_ARCHITECTURE.md)
 - [Engineering & AI Agent Working Rules](AGENTS.md)

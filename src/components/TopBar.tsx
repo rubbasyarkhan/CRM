@@ -1,22 +1,26 @@
-import { Plus, Search } from 'lucide-react'
-import type { Owner } from '../../shared/types.ts'
+import { Lock, Plus, Search, ShieldCheck } from 'lucide-react'
+import type { AuthState, Owner } from '../../shared/types.ts'
 import { initials } from '../utils.ts'
 import type { CreateEntityKind } from './QuickCreateModal.tsx'
 
 interface TopBarProps {
   owners: Owner[]
   activeOwnerId: number
+  authState: AuthState | null
   onSelectOwner: (id: number) => void
   onOpenSearch: () => void
   onQuickCreate: (kind: CreateEntityKind) => void
+  onOpenAuth: () => void
 }
 
 export function TopBar({
   owners,
   activeOwnerId,
+  authState,
   onSelectOwner,
   onOpenSearch,
   onQuickCreate,
+  onOpenAuth,
 }: TopBarProps) {
   const activeOwner = owners.find((o) => o.id === activeOwnerId) ?? owners[0]
 
@@ -42,6 +46,30 @@ export function TopBar({
         >
           <Plus size={15} />
           <span>Quick Create</span>
+        </button>
+
+        <button
+          id="btn-open-auth"
+          type="button"
+          className="btn btn-secondary btn-sm"
+          onClick={onOpenAuth}
+          title={
+            authState?.authenticated && authState.user
+              ? `Signed in as ${authState.user.name}`
+              : 'Sign in or create account'
+          }
+        >
+          {authState?.authenticated ? (
+            <>
+              <ShieldCheck size={14} color="var(--emerald)" />
+              <span>{authState.user?.name.split(' ')[0]}</span>
+            </>
+          ) : (
+            <>
+              <Lock size={14} />
+              <span>Sign In</span>
+            </>
+          )}
         </button>
 
         {activeOwner && (

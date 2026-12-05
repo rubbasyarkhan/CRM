@@ -1,5 +1,8 @@
 import type {
   Activity,
+  ApiKeyRecord,
+  AuditLogEntry,
+  AuthState,
   Campaign,
   Company,
   CompanyDetail,
@@ -8,12 +11,15 @@ import type {
   DashboardData,
   Deal,
   DealDetail,
+  IntegrationApp,
+  OutboundWebhook,
   Owner,
   PipelineStage,
   SearchResults,
   Task,
   Ticket,
   TicketDetail,
+  WebhookDelivery,
   Workflow,
 } from '../shared/types.ts'
 
@@ -26,6 +32,7 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
   }
   const res = await fetch(url, {
     cache: 'no-store',
+    credentials: 'same-origin',
     ...options,
     headers: {
       ...headers,
@@ -58,6 +65,105 @@ export const api = {
 
   getDashboard: () => request<DashboardData>('/api/dashboard'),
   search: (q: string) => request<SearchResults>(`/api/search?q=${encodeURIComponent(q)}`),
+
+  // Auth & Security
+  getAuthMe: () => request<AuthState>('/api/auth/me'),
+  login: (email: string, password: string) =>
+    request<{ user: Owner; authenticated: boolean }>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email, password }),
+    }),
+  register: (data: {
+    name: string
+    email: string
+    password: string
+    role?: string
+    rbac_role?: string
+  }) =>
+    request<{ user: Owner; authenticated: boolean }>('/api/auth/register', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  demoLogin: (ownerId = 1) =>
+    request<{ user: Owner; authenticated: boolean }>('/api/auth/demo-login', {
+      method: 'POST',
+      body: JSON.stringify({ ownerId }),
+    }),
+  logout: () => request<{ authenticated: boolean }>('/api/auth/logout', { method: 'POST' }),
+
+  updateSecuritySettings: (data: { enforceAuth?: boolean; rotateInboundToken?: boolean }) =>
+    request<{ enforceAuth: boolean; inboundWebhookToken: string }>('/api/security/settings', {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    }),
+  getApiKeys: () => request<ApiKeyRecord[]>('/api/security/api-keys'),
+  createApiKey: (name: string, scopes: string) =>
+    request<{ key: ApiKeyRecord; plaintext: string }>('/api/security/api-keys', {
+      method: 'POST',
+      body: JSON.stringify({ name, scopes }),
+    }),
+  revokeApiKey: (id: number) =>
+    request<{ revoked: boolean; id: number }>(`/api/security/api-keys/${id}`, {
+      method: 'DELETE',
+    }),
+  getAuditLogs: (limit = 40) => request<AuditLogEntry[]>(`/api/security/audit-logs?limit=${limit}`),
+
+  // Integrations Marketplace
+  getIntegrations: (params?: { category?: string; search?: string }) => {
+    const qs = new URLSearchParams()
+    if (params?.category && params.category !== 'all') qs.set('category', params.category)
+    if (params?.search) qs.set('search', params.search)
+    const suffix = qs.toString() ? `?${qs.toString()}` : ''
+    return request<IntegrationApp[]>(`/api/integrations${suffix}`)
+  },
+  connectIntegration: (slug: string, config: Record<string, string>) =>
+    request<IntegrationApp>(`/api/integrations/${slug}/connect`, {
+      method: 'POST',
+      body: JSON.stringify({ config }),
+    }),
+  syncIntegration: (slug: string) =>
+    request<{ integration: IntegrationApp; message: string }>(`/api/integrations/${slug}/sync`, {
+      method: 'POST',
+    }),
+  disconnectIntegration: (slug: string) =>
+    request<IntegrationApp>(`/api/integrations/${slug}/disconnect`, {
+      method: 'POST',
+    }),
+
+  // Webhooks & Inbound Lead Capture
+  getWebhooks: () => request<OutboundWebhook[]>('/api/webhooks'),
+  createWebhook: (data: { name: string; target_url: string; events: string }) =>
+    request<{ webhook: OutboundWebhook; signing_secret: string }>('/api/webhooks', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  toggleWebhook: (id: number, is_active: number) =>
+    request<{ id: number; is_active: number }>(`/api/webhooks/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ is_active }),
+    }),
+  testWebhook: (id: number) =>
+    request<{ delivery: WebhookDelivery; signature: string }>(`/api/webhooks/${id}/test`, {
+      method: 'POST',
+    }),
+  deleteWebhook: (id: number) =>
+    request<{ deleted: boolean; id: number }>(`/api/webhooks/${id}`, { method: 'DELETE' }),
+  sendInboundLead: (
+    token: string,
+    payload: {
+      first_name: string
+      last_name: string
+      email: string
+      company?: string
+      source?: string
+      notes?: string
+    }
+  ) =>
+    request<{ created: boolean; contact: Contact }>('/api/webhooks/inbound/lead', {
+      method: 'POST',
+      headers: { 'X-Webhook-Token': token },
+      body: JSON.stringify(payload),
+    }),
 
   // Contacts
   getContacts: (params?: { search?: string; lifecycle?: string }) => {
@@ -165,5 +271,6 @@ export const api = {
     request<{ deleted: boolean }>(`/api/workflows/${id}`, { method: 'DELETE' }),
 
   // Admin
-  resetDemoData: () => request<{ reset: boolean; message: string }>('/api/admin/reset-demo', { method: 'POST' }),
+  resetDemoData: () =>
+    request<{ reset: boolean; message: string }>('/api/admin/reset-demo', { method: 'POST' }),
 }

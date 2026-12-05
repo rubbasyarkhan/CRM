@@ -1,4 +1,6 @@
+import crypto from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
+import { generateWebhookSecret, hashPassword, setWorkspaceSetting } from './security.ts'
 
 function daysFromToday(offsetDays: number): string {
   const d = new Date()
@@ -18,17 +20,309 @@ function monthsAgoDate(monthsAgo: number, day = 15): string {
   return d.toISOString().slice(0, 10)
 }
 
+const HUBSPOT_INTEGRATIONS = [
+  [
+    'gmail',
+    'Gmail & Google Workspace',
+    'email_calendar',
+    'Two-way inbox sync, automatic contact email logging, and open/click tracking directly on CRM timelines.',
+    'oauth2',
+    'connected',
+    JSON.stringify({ account_email: 'rubbas@pulsecrm.io', sync_direction: 'two_way' }),
+    18,
+  ],
+  [
+    'google_calendar',
+    'Google Calendar',
+    'email_calendar',
+    'Sync customer meetings automatically to contact & deal timelines and share booking availability.',
+    'oauth2',
+    'disconnected',
+    '{}',
+    0,
+  ],
+  [
+    'microsoft_365',
+    'Microsoft 365 / Outlook',
+    'email_calendar',
+    'Connect Outlook email and Exchange calendars for enterprise sales rep activity capture.',
+    'oauth2',
+    'disconnected',
+    '{}',
+    0,
+  ],
+  [
+    'calendly',
+    'Calendly',
+    'email_calendar',
+    'Auto-create contacts, schedule meetings, and log discovery calls whenever a prospect books time.',
+    'webhook',
+    'disconnected',
+    '{}',
+    0,
+  ],
+  [
+    'slack',
+    'Slack',
+    'messaging',
+    'Send real-time channel alerts when deals move to Contract Sent, close won, or urgent tickets arrive.',
+    'webhook',
+    'connected',
+    JSON.stringify({ channel: '#revenue-alerts', events: 'deal.stage_changed,ticket.urgent' }),
+    24,
+  ],
+  [
+    'zoom',
+    'Zoom Meetings',
+    'messaging',
+    'Auto-attach Zoom video links to CRM meetings and log call attendance on contact records.',
+    'oauth2',
+    'disconnected',
+    '{}',
+    0,
+  ],
+  [
+    'twilio',
+    'Twilio SMS & Voice',
+    'messaging',
+    'Send SMS follow-ups, record outbound sales calls, and log transcripts directly to contact timelines.',
+    'api_key',
+    'disconnected',
+    '{}',
+    0,
+  ],
+  [
+    'stripe',
+    'Stripe Billing',
+    'commerce',
+    'Sync subscription MRR, customer invoices, and failed payment alerts directly to Company accounts.',
+    'api_key',
+    'connected',
+    JSON.stringify({ mode: 'live', sync_invoices: 'true' }),
+    12,
+  ],
+  [
+    'shopify',
+    'Shopify',
+    'commerce',
+    'Import e-commerce customers, orders, lifetime value (LTV), and abandoned cart triggers.',
+    'oauth2',
+    'disconnected',
+    '{}',
+    0,
+  ],
+  [
+    'docusign',
+    'DocuSign eSignature',
+    'commerce',
+    'Send MSA/order forms automatically when deals reach Contract Sent and track signature status.',
+    'oauth2',
+    'disconnected',
+    '{}',
+    0,
+  ],
+  [
+    'typeform',
+    'Typeform',
+    'marketing',
+    'Map interactive form submissions directly into CRM Contacts with source attribution and MQL routing.',
+    'webhook',
+    'disconnected',
+    '{}',
+    0,
+  ],
+  [
+    'google_ads',
+    'Google Ads',
+    'marketing',
+    'Sync lead form extensions, campaign UTM attribution, and closed-won offline conversion events.',
+    'oauth2',
+    'disconnected',
+    '{}',
+    0,
+  ],
+  [
+    'linkedin_ads',
+    'LinkedIn Ads',
+    'marketing',
+    'Capture B2B Lead Gen Forms automatically and sync CRM lifecycle stages back to matched audiences.',
+    'oauth2',
+    'disconnected',
+    '{}',
+    0,
+  ],
+  [
+    'zapier',
+    'Zapier & Make',
+    'developer',
+    'Connect PulseCRM to 6,000+ apps using scoped REST API keys and HMAC-signed outbound webhooks.',
+    'api_key',
+    'disconnected',
+    '{}',
+    0,
+  ],
+  [
+    'jira',
+    'Jira Software',
+    'developer',
+    'Escalate Service Hub support tickets into Jira engineering issues with synced status updates.',
+    'oauth2',
+    'disconnected',
+    '{}',
+    0,
+  ],
+  [
+    'github',
+    'GitHub',
+    'developer',
+    'Link engineering issues, pull requests, and customer release milestones to accounts and tickets.',
+    'oauth2',
+    'disconnected',
+    '{}',
+    0,
+  ],
+] as const
+
+export function ensureSecurityAndIntegrationsSeeded(db: DatabaseSync): void {
+  // Ensure default workspace settings exist
+  const hasToken = db
+    .prepare(`SELECT value FROM workspace_settings WHERE key = 'inbound_webhook_token'`)
+    .get() as { value: string } | undefined
+  if (!hasToken) {
+    setWorkspaceSetting(
+      db,
+      'inbound_webhook_token',
+      `inb_${crypto.randomBytes(16).toString('hex')}`
+    )
+  }
+  const hasEnforce = db
+    .prepare(`SELECT value FROM workspace_settings WHERE key = 'enforce_auth'`)
+    .get() as { value: string } | undefined
+  if (!hasEnforce) {
+    setWorkspaceSetting(db, 'enforce_auth', '0')
+  }
+
+  // Ensure existing owners have a password hash & rbac_role
+  const ownersWithoutPwd = db
+    .prepare(`SELECT id, email FROM owners WHERE password_hash = '' OR password_hash IS NULL`)
+    .all() as Array<{ id: number; email: string }>
+  if (ownersWithoutPwd.length > 0) {
+    const defaultHash = hashPassword('demo1234')
+    const updateOwner = db.prepare(
+      `UPDATE owners SET password_hash = ?, rbac_role = ? WHERE id = ?`
+    )
+    for (const o of ownersWithoutPwd) {
+      const rbac = o.id === 1 ? 'admin' : o.id <= 3 ? 'manager' : 'rep'
+      updateOwner.run(defaultHash, rbac, o.id)
+    }
+  }
+
+  // Ensure all 16 HubSpot ecosystem connectors exist
+  const existingIntegrations = (
+    db.prepare('SELECT COUNT(*) as c FROM integrations').get() as { c: number }
+  ).c
+  if (existingIntegrations === 0) {
+    const insertInt = db.prepare(`
+      INSERT OR IGNORE INTO integrations
+        (slug, name, category, description, auth_type, status, config_json, sync_count, last_synced_at, connected_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `)
+    for (const [slug, name, category, description, authType, status, configJson, syncCount] of HUBSPOT_INTEGRATIONS) {
+      const syncedAt = status === 'connected' ? isoHoursAgo(1) : null
+      const connectedAt = status === 'connected' ? isoHoursAgo(48) : null
+      insertInt.run(
+        slug,
+        name,
+        category,
+        description,
+        authType,
+        status,
+        configJson,
+        syncCount,
+        syncedAt,
+        connectedAt,
+        isoHoursAgo(1)
+      )
+    }
+  }
+
+  // Seed 1 sample outbound webhook if none exist
+  const existingWebhooks = (
+    db.prepare('SELECT COUNT(*) as c FROM webhooks').get() as { c: number }
+  ).c
+  if (existingWebhooks === 0) {
+    const secret = generateWebhookSecret()
+    const res = db
+      .prepare(
+        `INSERT INTO webhooks (name, target_url, events, signing_secret, is_active, delivery_count, last_status, last_triggered_at, created_at)
+         VALUES (?, ?, ?, ?, 1, 2, 200, ?, ?)`
+      )
+      .run(
+        'RevOps Event Stream (Zapier)',
+        'https://hooks.zapier.com/hooks/catch/pulsecrm-demo/',
+        'contact.created,deal.stage_changed,ticket.created',
+        secret,
+        isoHoursAgo(2),
+        isoHoursAgo(72)
+      )
+    const whId = Number(res.lastInsertRowid)
+    const insertDel = db.prepare(
+      `INSERT INTO webhook_deliveries (webhook_id, event_name, payload_summary, signature, status_code, success, response_note, delivered_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+    insertDel.run(
+      whId,
+      'deal.stage_changed',
+      'Meridian Enterprise CRM Rollout -> Contract Sent ($185,000)',
+      'sha256=demo_verified_signature',
+      200,
+      1,
+      'Delivered (200 OK)',
+      isoHoursAgo(2)
+    )
+    insertDel.run(
+      whId,
+      'contact.created',
+      'Nadia Bennani (nadia@helioshealth.io)',
+      'sha256=demo_verified_signature',
+      200,
+      1,
+      'Delivered (200 OK)',
+      isoHoursAgo(18)
+    )
+  }
+
+  // Seed initial security audit log entry if empty
+  const existingAudit = (
+    db.prepare('SELECT COUNT(*) as c FROM audit_logs').get() as { c: number }
+  ).c
+  if (existingAudit === 0) {
+    db.prepare(
+      `INSERT INTO audit_logs (actor_id, actor_name, action, resource_type, resource_id, details, ip_address, created_at)
+       VALUES (1, 'Rubbas Yar Khan', 'workspace.initialized', 'workspace', '1', 'Security hardening, RBAC roles, and 16 ecosystem connectors initialized.', '127.0.0.1', ?)`
+    ).run(isoHoursAgo(2))
+  }
+}
+
 export function seedDatabase(db: DatabaseSync, force = false): void {
   const existingOwners = db
     .prepare('SELECT COUNT(*) as count FROM owners')
     .get() as { count: number }
 
   if (existingOwners.count > 0 && !force) {
+    ensureSecurityAndIntegrationsSeeded(db)
     return
   }
 
   db.exec('PRAGMA foreign_keys = OFF;')
   db.exec(`
+    DELETE FROM webhook_deliveries;
+    DELETE FROM webhooks;
+    DELETE FROM integrations;
+    DELETE FROM audit_logs;
+    DELETE FROM api_keys;
+    DELETE FROM sessions;
+    DELETE FROM workspace_settings;
     DELETE FROM workflow_runs;
     DELETE FROM workflows;
     DELETE FROM campaigns;
@@ -44,15 +338,16 @@ export function seedDatabase(db: DatabaseSync, force = false): void {
   `)
   db.exec('PRAGMA foreign_keys = ON;')
 
+  const defaultHash = hashPassword('demo1234')
   const insertOwner = db.prepare(
-    'INSERT INTO owners (name, email, role, avatar_color) VALUES (?, ?, ?, ?)'
+    'INSERT INTO owners (name, email, role, avatar_color, password_hash, rbac_role) VALUES (?, ?, ?, ?, ?, ?)'
   )
   const owners = [
-    ['Rubbas Yar Khan', 'rubbas@pulsecrm.io', 'VP of Revenue', '#ff5c35'],
-    ['Elena Rostova', 'elena@pulsecrm.io', 'Enterprise AE', '#0091ae'],
-    ['Marcus Vance', 'marcus@pulsecrm.io', 'Growth Marketing Lead', '#2d9d78'],
-    ['Priya Nair', 'priya@pulsecrm.io', 'Customer Success Lead', '#d97706'],
-    ['Devon Brooks', 'devon@pulsecrm.io', 'Solutions Engineer', '#4f46e5'],
+    ['Rubbas Yar Khan', 'rubbas@pulsecrm.io', 'VP of Revenue', '#ff5c35', defaultHash, 'admin'],
+    ['Elena Rostova', 'elena@pulsecrm.io', 'Enterprise AE', '#0091ae', defaultHash, 'manager'],
+    ['Marcus Vance', 'marcus@pulsecrm.io', 'Growth Marketing Lead', '#2d9d78', defaultHash, 'manager'],
+    ['Priya Nair', 'priya@pulsecrm.io', 'Customer Success Lead', '#d97706', defaultHash, 'rep'],
+    ['Devon Brooks', 'devon@pulsecrm.io', 'Solutions Engineer', '#4f46e5', defaultHash, 'rep'],
   ]
   for (const o of owners) insertOwner.run(...o)
 
@@ -312,4 +607,6 @@ export function seedDatabase(db: DatabaseSync, force = false): void {
   insertRun.run(1, 2, 'Created 2 follow-up tasks for MQL contacts (Zara Hussain, Rachel Sterling).', isoHoursAgo(14))
   insertRun.run(2, 2, 'Created legal verification tasks for Meridian Enterprise CRM Rollout & Northstar Analytics Add-On.', isoHoursAgo(2))
   insertRun.run(3, 1, 'Logged SLA escalation alert on ticket #1 (SSO SAML metadata refresh).', isoHoursAgo(3))
+
+  ensureSecurityAndIntegrationsSeeded(db)
 }

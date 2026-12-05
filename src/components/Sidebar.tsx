@@ -7,6 +7,7 @@ import {
   LayoutDashboard,
   LifeBuoy,
   Mail,
+  Plug,
   Settings,
   Sparkles,
   Users,
@@ -22,6 +23,7 @@ export type NavRoute =
   | 'tasks'
   | 'marketing'
   | 'automation'
+  | 'integrations'
   | 'settings'
 
 interface SidebarProps {
@@ -178,6 +180,15 @@ export function Sidebar({
             >
               <Workflow size={18} />
               {!collapsed && <span>Workflows</span>}
+            </button>
+            <button
+              id="nav-integrations"
+              className={`nav-item ${activeRoute === 'integrations' ? 'active' : ''}`}
+              onClick={() => onNavigate('integrations')}
+              title="Integrations & Webhooks"
+            >
+              <Plug size={18} />
+              {!collapsed && <span>Integrations</span>}
             </button>
           </div>
         </div>

@@ -14,6 +14,8 @@ import type {
   Workflow,
   WorkflowRun,
 } from '../shared/types.ts'
+import { dispatchOutboundWebhooks } from './integrationsRoutes.ts'
+import { logAudit } from './security.ts'
 import { seedDatabase } from './seed.ts'
 
 function csvEscape(value: unknown): string {
@@ -216,7 +218,9 @@ export function createApiRouter(db: DatabaseSync): express.Router {
 
   // Owners
   router.get('/owners', (_req, res) => {
-    const owners = db.prepare('SELECT * FROM owners ORDER BY id ASC').all() as unknown as Owner[]
+    const owners = db
+      .prepare('SELECT id, name, email, role, rbac_role, avatar_color FROM owners ORDER BY id ASC')
+      .all() as unknown as Owner[]
     res.json(owners)
   })
 
@@ -638,6 +642,13 @@ export function createApiRouter(db: DatabaseSync): express.Router {
            WHERE c.id = ?`
         )
         .get(contactId)
+
+      dispatchOutboundWebhooks(
+        db,
+        'contact.created',
+        { id: contactId, email: email.trim().toLowerCase(), lifecycle_stage },
+        `Contact created: ${first_name.trim()} ${last_name.trim()} (${email.trim().toLowerCase()})`
+      )
 
       res.status(201).json(created)
     } catch (err) {
@@ -1165,6 +1176,13 @@ export function createApiRouter(db: DatabaseSync): express.Router {
           wf.id
         )
       }
+
+      dispatchOutboundWebhooks(
+        db,
+        'deal.stage_changed',
+        { id, title: nextTitle, amount: nextAmount, stage: nextStage, stage_label: stageLabel },
+        `${nextTitle} -> ${stageLabel} ($${nextAmount.toLocaleString()})`
+      )
     }
 
     const updated = db
@@ -1320,6 +1338,12 @@ export function createApiRouter(db: DatabaseSync): express.Router {
          WHERE t.id = ?`
       )
       .get(ticketId)
+    dispatchOutboundWebhooks(
+      db,
+      'ticket.created',
+      { id: ticketId, subject: subject.trim(), priority, category },
+      `Ticket #${ticketId} created: ${subject.trim()} (${priority})`
+    )
     res.status(201).json(created)
   })
 
@@ -1788,8 +1812,15 @@ export function createApiRouter(db: DatabaseSync): express.Router {
   })
 
   // ==================== ADMIN ====================
-  router.post('/admin/reset-demo', (_req, res) => {
+  router.post('/admin/reset-demo', (req, res) => {
     seedDatabase(db, true)
+    logAudit(db, {
+      actorName: 'Admin',
+      action: 'admin.reset_demo',
+      resourceType: 'workspace',
+      details: 'Workspace re-seeded to default demo dataset',
+      ipAddress: req.ip || '',
+    })
     res.json({ reset: true, message: 'Demo workspace re-seeded successfully.' })
   })
 

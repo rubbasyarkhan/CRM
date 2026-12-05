@@ -189,4 +189,200 @@ describe('PulseCRM API End-to-End Integration Tests', () => {
     assert.ok(res.data.companies.length >= 1)
     assert.ok(res.data.deals.length >= 1)
   })
+
+  it('sets HTTP security headers and never leaks password hashes from /api/owners', async () => {
+    const res = await fetch(`${baseUrl}/api/owners`)
+    assert.equal(res.status, 200)
+    assert.equal(res.headers.get('x-content-type-options'), 'nosniff')
+    assert.equal(res.headers.get('x-frame-options'), 'DENY')
+    assert.equal(res.headers.get('referrer-policy'), 'strict-origin-when-cross-origin')
+    const owners = (await res.json()) as Array<Record<string, unknown>>
+    assert.ok(owners.length >= 5)
+    assert.equal('password_hash' in owners[0], false)
+  })
+
+  it('supports scrypt account registration, login, session cookie auth, and logout revocation', async () => {
+    const reg = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Security Tester',
+        email: 'sec.tester@pulsecrm.io',
+        password: 'StrongPassword!123',
+        role: 'Security Admin',
+        rbac_role: 'admin',
+      }),
+    })
+    assert.equal(reg.status, 201)
+    const setCookie = reg.headers.get('set-cookie') ?? ''
+    assert.ok(setCookie.includes('pulsecrm_session='))
+    assert.ok(setCookie.includes('HttpOnly'))
+
+    // Reject wrong password
+    const badLogin = await apiJson<{ error: string }>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email: 'sec.tester@pulsecrm.io', password: 'WrongPassword!' }),
+    })
+    assert.equal(badLogin.status, 401)
+
+    // Verify session via cookie
+    const cookieHeader = setCookie.split(';')[0]
+    const me = await apiJson<{ authenticated: boolean; user: { email: string } | null }>(
+      '/api/auth/me',
+      { headers: { Cookie: cookieHeader } }
+    )
+    assert.equal(me.status, 200)
+    assert.equal(me.data.authenticated, true)
+    assert.equal(me.data.user?.email, 'sec.tester@pulsecrm.io')
+
+    // Logout revokes session
+    await fetch(`${baseUrl}/api/auth/logout`, {
+      method: 'POST',
+      headers: { Cookie: cookieHeader },
+    })
+    const meAfter = await apiJson<{ authenticated: boolean }>('/api/auth/me', {
+      headers: { Cookie: cookieHeader },
+    })
+    assert.equal(meAfter.data.authenticated, false)
+  })
+
+  it('issues scoped API keys, enforces auth when enabled, and blocks revoked keys', async () => {
+    // Sign in first via demo-login to get admin session
+    const demo = await fetch(`${baseUrl}/api/auth/demo-login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ownerId: 1 }),
+    })
+    assert.equal(demo.status, 200)
+    const cookieHeader = (demo.headers.get('set-cookie') ?? '').split(';')[0]
+
+    // Create API key
+    const createdKey = await apiJson<{ key: { id: number }; plaintext: string }>(
+      '/api/security/api-keys',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: cookieHeader },
+        body: JSON.stringify({ name: 'Zapier Integration Key', scopes: 'read:crm,write:crm' }),
+      }
+    )
+    assert.equal(createdKey.status, 201)
+    assert.ok(createdKey.data.plaintext.startsWith('pk_live_'))
+
+    // Enable strict auth enforcement
+    const enforceOn = await apiJson<{ enforceAuth: boolean }>('/api/security/settings', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Cookie: cookieHeader },
+      body: JSON.stringify({ enforceAuth: true }),
+    })
+    assert.equal(enforceOn.status, 200)
+    assert.equal(enforceOn.data.enforceAuth, true)
+
+    // Unauthenticated call now fails with 401
+    const unauthed = await apiJson<{ error: string }>('/api/contacts')
+    assert.equal(unauthed.status, 401)
+
+    // Bearer API key succeeds
+    const authedWithKey = await apiJson<Array<{ id: number }>>('/api/contacts', {
+      headers: { Authorization: `Bearer ${createdKey.data.plaintext}` },
+    })
+    assert.equal(authedWithKey.status, 200)
+    assert.ok(authedWithKey.data.length >= 10)
+
+    // Revoke key -> now rejected with 401
+    await apiJson('/api/security/api-keys/' + createdKey.data.key.id, {
+      method: 'DELETE',
+      headers: { Cookie: cookieHeader },
+    })
+    const revokedAttempt = await apiJson<{ error: string }>('/api/contacts', {
+      headers: { Authorization: `Bearer ${createdKey.data.plaintext}` },
+    })
+    assert.equal(revokedAttempt.status, 401)
+
+    // Turn enforcement back off for remaining tests
+    await apiJson('/api/security/settings', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Cookie: cookieHeader },
+      body: JSON.stringify({ enforceAuth: false }),
+    })
+  })
+
+  it('connects HubSpot ecosystem apps with masked secrets, blocks SSRF URLs, and runs webhooks + inbound lead capture', async () => {
+    const apps = await apiJson<Array<{ slug: string; status: string }>>('/api/integrations')
+    assert.equal(apps.status, 200)
+    assert.equal(apps.data.length, 16)
+
+    // SSRF guard blocks loopback webhook URL
+    const ssrf = await apiJson<{ error: string }>('/api/integrations/slack/connect', {
+      method: 'POST',
+      body: JSON.stringify({ config: { webhook_url: 'http://127.0.0.1:8080/internal' } }),
+    })
+    assert.equal(ssrf.status, 400)
+
+    // Valid connect masks api_key in response
+    const connected = await apiJson<{ status: string; config: Record<string, string> }>(
+      '/api/integrations/twilio/connect',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          config: { account_label: 'US Sales', api_key: 'sk_live_supersecretvalue9999' },
+        }),
+      }
+    )
+    assert.equal(connected.status, 200)
+    assert.equal(connected.data.status, 'connected')
+    assert.ok(!connected.data.config.api_key.includes('supersecretvalue'))
+
+    // Outbound webhook creation & HMAC-SHA256 signed test event
+    const wh = await apiJson<{ webhook: { id: number }; signing_secret: string }>('/api/webhooks', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: 'CRM Events Test',
+        target_url: 'https://hooks.example.com/pulsecrm',
+        events: 'contact.created,deal.stage_changed',
+      }),
+    })
+    assert.equal(wh.status, 201)
+    assert.ok(wh.data.signing_secret.startsWith('whsec_'))
+
+    const testEvent = await apiJson<{ signature: string; delivery: { status_code: number } }>(
+      `/api/webhooks/${wh.data.webhook.id}/test`,
+      { method: 'POST' }
+    )
+    assert.equal(testEvent.status, 200)
+    assert.ok(testEvent.data.signature.startsWith('sha256='))
+
+    // Inbound Lead Capture rejects unauthorized token, succeeds with workspace token
+    const badLead = await apiJson<{ error: string }>('/api/webhooks/inbound/lead', {
+      method: 'POST',
+      body: JSON.stringify({ first_name: 'Unauth', email: 'unauth@example.com' }),
+    })
+    assert.equal(badLead.status, 401)
+
+    const authMe = await apiJson<{ inboundWebhookToken: string }>('/api/auth/me')
+    const captured = await apiJson<{ created: boolean; contact: { email: string; company_name: string } }>(
+      '/api/webhooks/inbound/lead',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Webhook-Token': authMe.data.inboundWebhookToken,
+        },
+        body: JSON.stringify({
+          first_name: 'Ava',
+          last_name: 'Webhook',
+          email: 'ava.webhook@acmerobotics.io',
+          company: 'Acme Robotics Inc',
+          source: 'Typeform',
+        }),
+      }
+    )
+    assert.equal(captured.status, 201)
+    assert.equal(captured.data.created, true)
+    assert.equal(captured.data.contact.company_name, 'Acme Robotics Inc')
+
+    // Audit log recorded events
+    const logs = await apiJson<Array<{ action: string }>>('/api/security/audit-logs')
+    assert.equal(logs.status, 200)
+    assert.ok(logs.data.some((l) => l.action === 'webhook.inbound_lead'))
+  })
 })

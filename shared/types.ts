@@ -37,12 +37,98 @@ export type ActivityType =
 
 export type CampaignStatus = 'draft' | 'scheduled' | 'sent'
 
+export type RbacRole = 'admin' | 'manager' | 'rep' | 'viewer'
+
+export type IntegrationCategory =
+  | 'email_calendar'
+  | 'messaging'
+  | 'commerce'
+  | 'marketing'
+  | 'developer'
+
+export type IntegrationStatus = 'connected' | 'disconnected'
+
 export interface Owner {
   id: number
   name: string
   email: string
   role: string
+  rbac_role?: RbacRole
   avatar_color: string
+}
+
+export interface AuthState {
+  authenticated: boolean
+  user: Owner | null
+  enforceAuth: boolean
+  activeSessions: number
+  activeApiKeys: number
+  inboundWebhookToken: string
+}
+
+export interface ApiKeyRecord {
+  id: number
+  name: string
+  key_prefix: string
+  scopes: string
+  owner_id: number | null
+  owner_name?: string | null
+  last_used_at: string | null
+  revoked_at: string | null
+  created_at: string
+}
+
+export interface AuditLogEntry {
+  id: number
+  actor_id: number | null
+  actor_name: string
+  action: string
+  resource_type: string
+  resource_id: string
+  details: string
+  ip_address: string
+  created_at: string
+}
+
+export interface IntegrationApp {
+  id: number
+  slug: string
+  name: string
+  category: IntegrationCategory
+  description: string
+  auth_type: 'oauth2' | 'api_key' | 'webhook'
+  status: IntegrationStatus
+  config: Record<string, string>
+  sync_count: number
+  last_synced_at: string | null
+  connected_at: string | null
+  updated_at: string
+}
+
+export interface WebhookDelivery {
+  id: number
+  webhook_id: number
+  event_name: string
+  payload_summary: string
+  signature: string
+  status_code: number
+  success: number
+  response_note: string
+  delivered_at: string
+}
+
+export interface OutboundWebhook {
+  id: number
+  name: string
+  target_url: string
+  events: string
+  signing_secret_preview: string
+  is_active: number
+  delivery_count: number
+  last_status: number | null
+  last_triggered_at: string | null
+  created_at: string
+  recent_deliveries?: WebhookDelivery[]
 }
 
 export interface PipelineStage {

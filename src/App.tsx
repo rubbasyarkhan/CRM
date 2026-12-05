@@ -1,7 +1,8 @@
 import { CheckCircle2 } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
-import type { DashboardData, Owner, PipelineStage } from '../shared/types.ts'
+import type { AuthState, DashboardData, Owner, PipelineStage } from '../shared/types.ts'
 import { api } from './api.ts'
+import { AuthModal } from './components/AuthModal.tsx'
 import { CommandPalette } from './components/CommandPalette.tsx'
 import { type CreateEntityKind, QuickCreateModal } from './components/QuickCreateModal.tsx'
 import { type DrawerTarget, RecordDrawer } from './components/RecordDrawer.tsx'
@@ -12,6 +13,7 @@ import { CompaniesPage } from './pages/CompaniesPage.tsx'
 import { ContactsPage } from './pages/ContactsPage.tsx'
 import { DashboardPage } from './pages/DashboardPage.tsx'
 import { DealsPage } from './pages/DealsPage.tsx'
+import { IntegrationsPage } from './pages/IntegrationsPage.tsx'
 import { MarketingPage } from './pages/MarketingPage.tsx'
 import { SettingsPage } from './pages/SettingsPage.tsx'
 import { TasksPage } from './pages/TasksPage.tsx'
@@ -29,6 +31,8 @@ export function App() {
   const [stages, setStages] = useState<PipelineStage[]>([])
   const [activeOwnerId, setActiveOwnerId] = useState(1)
   const [dashboard, setDashboard] = useState<DashboardData | null>(null)
+  const [authState, setAuthState] = useState<AuthState | null>(null)
+  const [authModalOpen, setAuthModalOpen] = useState(false)
   const [refreshKey, setRefreshKey] = useState(0)
 
   const [searchOpen, setSearchOpen] = useState(false)
@@ -48,6 +52,15 @@ export function App() {
   }, [])
 
   const refreshGlobal = useCallback(async () => {
+    const auth = await api.getAuthMe()
+    setAuthState(auth)
+    if (auth.user) {
+      setActiveOwnerId(auth.user.id)
+    }
+    if (auth.enforceAuth && !auth.authenticated) {
+      setAuthModalOpen(true)
+      return
+    }
     const [ownersData, stagesData, dashData] = await Promise.all([
       api.getOwners(),
       api.getPipelineStages(),
@@ -83,6 +96,8 @@ export function App() {
     setCreateModal({ open: true, kind })
   }
 
+  const mustSignIn = Boolean(authState?.enforceAuth && !authState?.authenticated)
+
   return (
     <div className="app-shell">
       <Sidebar
@@ -105,9 +120,11 @@ export function App() {
         <TopBar
           owners={owners}
           activeOwnerId={activeOwnerId}
+          authState={authState}
           onSelectOwner={setActiveOwnerId}
           onOpenSearch={() => setSearchOpen(true)}
           onQuickCreate={openCreate}
+          onOpenAuth={() => setAuthModalOpen(true)}
         />
 
         <main className="workspace-content">
@@ -180,10 +197,21 @@ export function App() {
             />
           )}
 
+          {route === 'integrations' && (
+            <IntegrationsPage
+              authState={authState}
+              refreshKey={refreshKey}
+              onChanged={(msg) => triggerDataRefresh(msg)}
+            />
+          )}
+
           {route === 'settings' && (
             <SettingsPage
               owners={owners}
               stages={stages}
+              authState={authState}
+              refreshKey={refreshKey}
+              onOpenAuth={() => setAuthModalOpen(true)}
               onChanged={(msg) => triggerDataRefresh(msg)}
             />
           )}
@@ -215,6 +243,13 @@ export function App() {
         onClose={() => setDrawerTarget(null)}
         onSelectRecord={setDrawerTarget}
         onChanged={(msg) => triggerDataRefresh(msg)}
+      />
+
+      <AuthModal
+        open={authModalOpen || mustSignIn}
+        locked={mustSignIn}
+        onClose={() => setAuthModalOpen(false)}
+        onSuccess={(msg) => triggerDataRefresh(msg)}
       />
 
       <div className="toast-stack" aria-live="polite">
