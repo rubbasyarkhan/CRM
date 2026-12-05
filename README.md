@@ -1,0 +1,50 @@
+# PulseCRM — HubSpot-Style Full-Stack CRM
+
+A complete, working HubSpot-inspired Customer Relationship Management (CRM) platform built with **React 19 + TypeScript + Vite + Express + SQLite (`node:sqlite`)**.
+
+## Key Capabilities
+
+- **Executive Revenue Dashboard**: Live KPIs (Open Pipeline, Weighted Forecast, Closed Won Revenue, Win Rate, Contacts/Companies, Open Tickets), Sales Pipeline Funnel, 6-Month Revenue Trend chart, Activity Feed, and Upcoming Tasks.
+- **Contacts & Companies**: Searchable, filterable directories with Lifecycle Stages (`Subscriber` → `Evangelist`), Lead Status, Owner assignment, rolled-up account pipeline values, CSV exports, and **HubSpot-style 3-column Record Drawers** (About Properties | Activity Timeline | Associations).
+- **Deals Pipeline (Kanban + List)**: Drag-and-drop deal cards across 7 probability-weighted pipeline stages with instant column sums, weighted forecasts, automatic stage-change timeline logging, and auto-triggered workflows.
+- **Service Hub (Support Tickets)**: Drag-and-drop support ticket board (`New`, `Waiting on Us`, `Waiting on Contact`, `Closed`), priority badges (`Low`–`Urgent`), and account/contact linking.
+- **Tasks Queue**: Smart tabs (`All`, `Open`, `Due Today`, `Overdue`, `Completed`) with one-click completion and linked record jumps.
+- **Marketing Hub (Email Campaigns)**: Segment contacts by lifecycle stage, launch campaigns with live delivery & engagement metrics, and automatically log campaign touches onto contact timelines.
+- **Operations Hub (Workflow Automation)**: Active/paused trigger → action workflows with live manual and event-driven execution + persistent audit logs.
+- **Productivity**: Global Cross-Object Command Search (`Cmd/Ctrl + K`), Unified Quick Create (`+`) modal, Pipeline Stage Probability editor, CSV exports, and one-click Demo Data Reset.
+
+---
+
+## Quick Start
+
+**Requirements**: Node.js 22+ (uses built-in `node:sqlite`, zero external database setup required).
+
+```bash
+# 1. Install dependencies
+npm install
+
+# 2. Start both Express API (:4000) and Vite frontend (:5173)
+npm run dev
+```
+
+Open `http://localhost:5173` in your browser. The SQLite database (`data/crm.sqlite`) is automatically initialized and seeded with realistic B2B SaaS demo data on first run.
+
+---
+
+## Scripts
+
+| Command | Description |
+| :--- | :--- |
+| `npm run dev` | Runs Express API (`:4000`) and Vite React app (`:5173`) concurrently |
+| `npm run build` | Type-checks and builds production bundle into `dist/` |
+| `npm start` | Starts Express server serving both `/api/*` and the production `dist/` bundle |
+| `npm run typecheck` | Runs strict TypeScript checks across `src/`, `server/`, `shared/`, and `tests/` |
+| `npm run lint` | Runs Oxlint static analysis |
+| `npm test` | Runs end-to-end API integration tests against in-memory SQLite |
+
+---
+
+## Documentation
+
+- [Architecture, ERD, Parity Matrix & API Spec](docs/CRM_ARCHITECTURE.md)
+- [Engineering & AI Agent Working Rules](AGENTS.md)
