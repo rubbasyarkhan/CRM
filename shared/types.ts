@@ -131,6 +131,71 @@ export interface OutboundWebhook {
   recent_deliveries?: WebhookDelivery[]
 }
 
+export type MeetingStatus = 'scheduled' | 'completed' | 'no_show' | 'canceled'
+export type MeetingSource = 'calendly' | 'manual' | 'google_calendar'
+
+export interface Meeting {
+  id: number
+  title: string
+  event_type: string
+  status: MeetingStatus
+  start_time: string
+  end_time: string
+  timezone: string
+  meeting_url: string
+  source: MeetingSource
+  external_id: string
+  invitee_name: string
+  invitee_email: string
+  notes: string
+  contact_id: number | null
+  contact_name?: string | null
+  contact_lifecycle?: LifecycleStage | null
+  contact_lead_status?: LeadStatus | null
+  company_id: number | null
+  company_name?: string | null
+  deal_id: number | null
+  deal_title?: string | null
+  owner_id: number | null
+  owner_name?: string | null
+  owner_color?: string | null
+  created_at: string
+  updated_at: string
+}
+
+export type EmailDirection = 'inbound' | 'outbound'
+export type EmailFolder = 'inbox' | 'sent' | 'drafts'
+
+export interface EmailMessage {
+  id: number
+  direction: EmailDirection
+  folder: EmailFolder
+  status: string
+  from_email: string
+  from_name: string
+  to_email: string
+  to_name: string
+  subject: string
+  body: string
+  snippet: string
+  thread_id: string
+  provider: string
+  external_id: string
+  is_read: number
+  contact_id: number | null
+  contact_name?: string | null
+  contact_lifecycle?: LifecycleStage | null
+  contact_lead_status?: LeadStatus | null
+  company_id: number | null
+  company_name?: string | null
+  deal_id: number | null
+  deal_title?: string | null
+  owner_id: number | null
+  owner_name?: string | null
+  sent_at: string
+  created_at: string
+}
+
 export interface PipelineStage {
   id: number
   key: string
@@ -304,6 +369,8 @@ export interface DashboardData {
     openDealsCount: number
     openTicketsCount: number
     overdueTasksCount: number
+    upcomingMeetingsCount?: number
+    unreadEmailsCount?: number
   }
   funnel: Array<{
     key: string
@@ -325,6 +392,7 @@ export interface DashboardData {
   }>
   recentActivities: Activity[]
   upcomingTasks: Task[]
+  upcomingMeetings?: Meeting[]
 }
 
 export interface SearchResults {
@@ -342,6 +410,8 @@ export interface ContactDetail {
   tickets: Ticket[]
   tasks: Task[]
   activities: Activity[]
+  meetings?: Meeting[]
+  emails?: EmailMessage[]
 }
 
 export interface CompanyDetail {
@@ -351,6 +421,8 @@ export interface CompanyDetail {
   tickets: Ticket[]
   tasks: Task[]
   activities: Activity[]
+  meetings?: Meeting[]
+  emails?: EmailMessage[]
 }
 
 export interface DealDetail {

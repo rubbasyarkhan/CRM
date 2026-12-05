@@ -237,6 +237,52 @@ export function createDatabase(dbPath?: string): DatabaseSync {
       executed_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
+    CREATE TABLE IF NOT EXISTS meetings (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      title TEXT NOT NULL,
+      event_type TEXT NOT NULL DEFAULT 'Discovery Call (30m)',
+      status TEXT NOT NULL DEFAULT 'scheduled',
+      start_time TEXT NOT NULL,
+      end_time TEXT NOT NULL,
+      timezone TEXT NOT NULL DEFAULT 'America/Los_Angeles',
+      meeting_url TEXT NOT NULL DEFAULT '',
+      source TEXT NOT NULL DEFAULT 'calendly',
+      external_id TEXT NOT NULL DEFAULT '',
+      invitee_name TEXT NOT NULL DEFAULT '',
+      invitee_email TEXT NOT NULL DEFAULT '',
+      notes TEXT NOT NULL DEFAULT '',
+      contact_id INTEGER REFERENCES contacts(id) ON DELETE SET NULL,
+      company_id INTEGER REFERENCES companies(id) ON DELETE SET NULL,
+      deal_id INTEGER REFERENCES deals(id) ON DELETE SET NULL,
+      owner_id INTEGER REFERENCES owners(id) ON DELETE SET NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS emails (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      direction TEXT NOT NULL DEFAULT 'inbound',
+      folder TEXT NOT NULL DEFAULT 'inbox',
+      status TEXT NOT NULL DEFAULT 'received',
+      from_email TEXT NOT NULL,
+      from_name TEXT NOT NULL DEFAULT '',
+      to_email TEXT NOT NULL,
+      to_name TEXT NOT NULL DEFAULT '',
+      subject TEXT NOT NULL,
+      body TEXT NOT NULL DEFAULT '',
+      snippet TEXT NOT NULL DEFAULT '',
+      thread_id TEXT NOT NULL DEFAULT '',
+      provider TEXT NOT NULL DEFAULT 'gmail',
+      external_id TEXT NOT NULL DEFAULT '',
+      is_read INTEGER NOT NULL DEFAULT 0,
+      contact_id INTEGER REFERENCES contacts(id) ON DELETE SET NULL,
+      company_id INTEGER REFERENCES companies(id) ON DELETE SET NULL,
+      deal_id INTEGER REFERENCES deals(id) ON DELETE SET NULL,
+      owner_id INTEGER REFERENCES owners(id) ON DELETE SET NULL,
+      sent_at TEXT NOT NULL DEFAULT (datetime('now')),
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
     CREATE INDEX IF NOT EXISTS idx_contacts_company ON contacts(company_id);
     CREATE INDEX IF NOT EXISTS idx_contacts_lifecycle ON contacts(lifecycle_stage);
     CREATE INDEX IF NOT EXISTS idx_deals_stage ON deals(stage);
@@ -247,6 +293,10 @@ export function createDatabase(dbPath?: string): DatabaseSync {
     CREATE INDEX IF NOT EXISTS idx_audit_logs_created ON audit_logs(created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_sessions_token ON sessions(token_hash);
     CREATE INDEX IF NOT EXISTS idx_api_keys_hash ON api_keys(key_hash);
+    CREATE INDEX IF NOT EXISTS idx_meetings_start ON meetings(start_time ASC);
+    CREATE INDEX IF NOT EXISTS idx_meetings_contact ON meetings(contact_id);
+    CREATE INDEX IF NOT EXISTS idx_emails_sent ON emails(sent_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_emails_contact ON emails(contact_id);
   `)
 
   // Safe additive migration for pre-existing local SQLite databases

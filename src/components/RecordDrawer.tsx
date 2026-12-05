@@ -952,6 +952,87 @@ export function RecordDrawer({
                   </div>
                 )}
 
+                {/* Linked Meetings (Calendly & Scheduled) */}
+                {((contactDetail?.meetings?.length ?? 0) > 0 ||
+                  (companyDetail?.meetings?.length ?? 0) > 0) && (
+                  <div className="card" style={{ padding: 12 }}>
+                    <div
+                      style={{
+                        fontSize: 11.5,
+                        fontWeight: 700,
+                        color: 'var(--text-muted)',
+                        marginBottom: 8,
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 6,
+                      }}
+                    >
+                      <Calendar size={13} /> MEETINGS (
+                      {(contactDetail?.meetings ?? companyDetail?.meetings ?? []).length})
+                    </div>
+                    {(contactDetail?.meetings ?? companyDetail?.meetings ?? []).map((mt) => (
+                      <div
+                        key={mt.id}
+                        style={{
+                          padding: '6px 0',
+                          borderBottom: '1px solid #f1f5f9',
+                          fontSize: 12.5,
+                        }}
+                      >
+                        <div style={{ fontWeight: 600 }}>{mt.title}</div>
+                        <div className="sub-text">
+                          {new Date(mt.start_time).toLocaleString('en-US', {
+                            month: 'short',
+                            day: 'numeric',
+                            hour: 'numeric',
+                            minute: '2-digit',
+                          })}{' '}
+                          · {mt.status} ({mt.source})
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {/* Linked Emails */}
+                {((contactDetail?.emails?.length ?? 0) > 0 ||
+                  (companyDetail?.emails?.length ?? 0) > 0) && (
+                  <div className="card" style={{ padding: 12 }}>
+                    <div
+                      style={{
+                        fontSize: 11.5,
+                        fontWeight: 700,
+                        color: 'var(--text-muted)',
+                        marginBottom: 8,
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 6,
+                      }}
+                    >
+                      <Mail size={13} /> SYNCED EMAILS (
+                      {(contactDetail?.emails ?? companyDetail?.emails ?? []).length})
+                    </div>
+                    {(contactDetail?.emails ?? companyDetail?.emails ?? [])
+                      .slice(0, 4)
+                      .map((em) => (
+                        <div
+                          key={em.id}
+                          style={{
+                            padding: '6px 0',
+                            borderBottom: '1px solid #f1f5f9',
+                            fontSize: 12.5,
+                          }}
+                        >
+                          <div style={{ fontWeight: 600 }}>{em.subject}</div>
+                          <div className="sub-text">
+                            {em.direction === 'inbound' ? 'Inbound' : 'Sent'} ·{' '}
+                            {formatRelativeTime(em.sent_at)}
+                          </div>
+                        </div>
+                      ))}
+                  </div>
+                )}
+
                 {/* Linked Tasks */}
                 {tasks.length > 0 && (
                   <div className="card" style={{ padding: 12 }}>

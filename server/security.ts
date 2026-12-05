@@ -299,6 +299,8 @@ export function enforceAuthIfEnabled(db: DatabaseSync) {
       '/auth/me',
       '/auth/demo-login',
       '/webhooks/inbound/lead',
+      '/webhooks/calendly',
+      '/webhooks/mail/inbound',
     ]
     if (publicPaths.some((p) => req.path === p)) {
       next()

@@ -13,6 +13,11 @@ function isoHoursAgo(hoursAgo: number): string {
   return d.toISOString()
 }
 
+function isoHoursFromNow(hoursFromNow: number): string {
+  const d = new Date(Date.now() + hoursFromNow * 3600 * 1000)
+  return d.toISOString()
+}
+
 function monthsAgoDate(monthsAgo: number, day = 15): string {
   const d = new Date()
   d.setMonth(d.getMonth() - monthsAgo)
@@ -302,6 +307,288 @@ export function ensureSecurityAndIntegrationsSeeded(db: DatabaseSync): void {
        VALUES (1, 'Rubbas Yar Khan', 'workspace.initialized', 'workspace', '1', 'Security hardening, RBAC roles, and 16 ecosystem connectors initialized.', '127.0.0.1', ?)`
     ).run(isoHoursAgo(2))
   }
+
+  // Seed realistic Calendly meetings if empty
+  const existingMeetings = (
+    db.prepare('SELECT COUNT(*) as c FROM meetings').get() as { c: number }
+  ).c
+  if (existingMeetings === 0) {
+    const insertMeeting = db.prepare(`
+      INSERT INTO meetings
+        (title, event_type, status, start_time, end_time, timezone, meeting_url, source, external_id, invitee_name, invitee_email, notes, contact_id, company_id, deal_id, owner_id, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `)
+    const seedMeetings = [
+      [
+        'Meridian Enterprise Final Contract & Sign-Off',
+        'Closing Review (30m)',
+        'scheduled',
+        isoHoursFromNow(4),
+        isoHoursFromNow(4.5),
+        'America/Los_Angeles',
+        'https://meet.google.com/mer-idian-close',
+        'calendly',
+        'cal_inv_001',
+        'Claire Beaumont',
+        'claire@meridianretail.co',
+        'Booked via Calendly. Review redlined DPA and finalize Q4 go-live dates.',
+        9,
+        6,
+        1,
+        1,
+        isoHoursAgo(12),
+        isoHoursAgo(4),
+      ],
+      [
+        'Kestrel FinTech Executive Demo & Security Review',
+        'Product Demo (45m)',
+        'scheduled',
+        isoHoursFromNow(22),
+        isoHoursFromNow(22.75),
+        'America/New_York',
+        'https://zoom.us/j/9823412098',
+        'calendly',
+        'cal_inv_002',
+        'Sophia Alvarez',
+        'sophia@kestrelfintech.com',
+        'Booked via Calendly. Bringing Head of IT (Liam OConnor) for SSO & API walkthrough.',
+        3,
+        2,
+        2,
+        2,
+        isoHoursAgo(18),
+        isoHoursAgo(6),
+      ],
+      [
+        'Solstice Energy Grid Discovery Call',
+        'Discovery Call (30m)',
+        'scheduled',
+        isoHoursFromNow(48),
+        isoHoursFromNow(48.5),
+        'America/Chicago',
+        'https://meet.google.com/sol-stice-disc',
+        'calendly',
+        'cal_inv_003',
+        'Lucas Gomez',
+        'lucas@solsticegrid.com',
+        'Booked via Calendly link from LinkedIn campaign. 14 sales reps moving off spreadsheets.',
+        8,
+        5,
+        4,
+        3,
+        isoHoursAgo(20),
+        isoHoursAgo(8),
+      ],
+      [
+        'Cinder Security Labs Inbound Lead Qualification',
+        'Discovery Call (30m)',
+        'scheduled',
+        isoHoursFromNow(72),
+        isoHoursFromNow(72.5),
+        'Europe/London',
+        'https://zoom.us/j/7741209381',
+        'calendly',
+        'cal_inv_004',
+        'Zara Hussain',
+        'zara@cindersec.io',
+        'Booked via Calendly after downloading RevOps Benchmark guide.',
+        11,
+        7,
+        5,
+        5,
+        isoHoursAgo(9),
+        isoHoursAgo(9),
+      ],
+      [
+        'Veridian BioLabs Global Sales Walkthrough',
+        'Product Demo (45m)',
+        'completed',
+        isoHoursAgo(18),
+        isoHoursAgo(17.25),
+        'America/New_York',
+        'https://zoom.us/j/6621983400',
+        'calendly',
+        'cal_inv_005',
+        'Amara Okafor',
+        'amara.okafor@veridianbio.com',
+        'Completed cleanly — Amara requested ROI deck and 60-seat enterprise quote.',
+        5,
+        3,
+        3,
+        1,
+        isoHoursAgo(72),
+        isoHoursAgo(17),
+      ],
+      [
+        'Northstar Cloud Analytics Add-On Scoping',
+        'Expansion Review (30m)',
+        'completed',
+        isoHoursAgo(40),
+        isoHoursAgo(39.5),
+        'America/Los_Angeles',
+        'https://meet.google.com/nor-thst-exp',
+        'calendly',
+        'cal_inv_006',
+        'Hannah Chen',
+        'hannah.chen@northstarcloud.io',
+        'Confirmed scope for 2-year analytics bundle ($68k).',
+        1,
+        1,
+        6,
+        1,
+        isoHoursAgo(96),
+        isoHoursAgo(39),
+      ],
+    ]
+    for (const m of seedMeetings) insertMeeting.run(...m)
+  }
+
+  // Seed realistic synced client emails if empty
+  const existingEmails = (
+    db.prepare('SELECT COUNT(*) as c FROM emails').get() as { c: number }
+  ).c
+  if (existingEmails === 0) {
+    const insertEmail = db.prepare(`
+      INSERT INTO emails
+        (direction, folder, status, from_email, from_name, to_email, to_name, subject, body, snippet, thread_id, provider, external_id, is_read, contact_id, company_id, deal_id, owner_id, sent_at, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `)
+    const seedEmails = [
+      [
+        'inbound',
+        'inbox',
+        'received',
+        'claire@meridianretail.co',
+        'Claire Beaumont',
+        'rubbas@pulsecrm.io',
+        'Rubbas Yar Khan',
+        'Re: Meridian Enterprise CRM Rollout — DPA & Friday Sign-Off',
+        'Hi Rubbas,\n\nOur CFO approved the $185,000 annual budget this morning. Legal had two minor redlines on the DPA which I attached, and I booked our 30-minute closing review on your Calendly for today.\n\nLooking forward to kicking off onboarding next week!\n\nBest,\nClaire Beaumont\nSVP Digital Commerce, Meridian Retail Co.',
+        'Our CFO approved the $185,000 annual budget this morning. Legal had two minor redlines on the DPA...',
+        'thr_meridian_01',
+        'gmail',
+        'msg_001',
+        0,
+        9,
+        6,
+        1,
+        1,
+        isoHoursAgo(1.5),
+        isoHoursAgo(1.5),
+      ],
+      [
+        'inbound',
+        'inbox',
+        'received',
+        'sophia@kestrelfintech.com',
+        'Sophia Alvarez',
+        'elena@pulsecrm.io',
+        'Elena Rostova',
+        'Re: SOC2 Type II Report & Executive Demo Agenda',
+        'Thanks for sending over the SOC2 Type II report so quickly, Elena.\n\nI booked tomorrow’s Calendly slot and added Liam OConnor (Head of IT) so we can review SAML SSO, scoped API keys, and Calendly lead routing live.\n\nBest,\nSophia',
+        'Thanks for sending over the SOC2 Type II report so quickly. I booked tomorrow’s Calendly slot...',
+        'thr_kestrel_01',
+        'gmail',
+        'msg_002',
+        0,
+        3,
+        2,
+        2,
+        2,
+        isoHoursAgo(4),
+        isoHoursAgo(4),
+      ],
+      [
+        'inbound',
+        'inbox',
+        'received',
+        'zara@cindersec.io',
+        'Zara Hussain',
+        'rubbas@pulsecrm.io',
+        'Rubbas Yar Khan',
+        'Question about Calendly + Inbound Lead Sync',
+        'Hi team,\n\nWe downloaded the 2026 RevOps guide and scheduled a discovery call via Calendly. Quick question ahead of our call: can PulseCRM automatically log our Gmail replies and Calendly bookings onto each lead profile?\n\nThanks,\nZara Hussain\nVP of Marketing, Cinder Security Labs',
+        'Quick question ahead of our call: can PulseCRM automatically log our Gmail replies and Calendly bookings...',
+        'thr_cinder_01',
+        'gmail',
+        'msg_003',
+        0,
+        11,
+        7,
+        5,
+        3,
+        isoHoursAgo(6),
+        isoHoursAgo(6),
+      ],
+      [
+        'outbound',
+        'sent',
+        'opened',
+        'rubbas@pulsecrm.io',
+        'Rubbas Yar Khan',
+        'amara.okafor@veridianbio.com',
+        'Amara Okafor',
+        'Follow-Up: Veridian BioLabs ROI Calculator & 60-Seat Proposal',
+        'Hi Amara,\n\nGreat speaking with you yesterday! As promised, here is the tailored ROI summary and 60-seat enterprise pricing for Veridian BioLabs ($96,000/yr).\n\nLet me know if you want to grab 15 minutes on my Calendly to walk your VP of Finance through the payback model.\n\nBest,\nRubbas',
+        'Great speaking with you yesterday! Here is the tailored ROI summary and 60-seat enterprise pricing...',
+        'thr_veridian_01',
+        'gmail',
+        'msg_004',
+        1,
+        5,
+        3,
+        3,
+        1,
+        isoHoursAgo(11),
+        isoHoursAgo(11),
+      ],
+      [
+        'outbound',
+        'sent',
+        'replied',
+        'elena@pulsecrm.io',
+        'Elena Rostova',
+        'sophia@kestrelfintech.com',
+        'Sophia Alvarez',
+        'SOC2 Type II Report & Executive Demo Agenda',
+        'Hi Sophia,\n\nAttached is our SOC2 Type II executive summary and security overview covering scrypt session encryption, HMAC-SHA256 signed webhooks, and scoped API keys.\n\nFeel free to pick a time on our Calendly whenever Liam is free!\n\nWarm regards,\nElena',
+        'Attached is our SOC2 Type II executive summary and security overview covering session encryption...',
+        'thr_kestrel_01',
+        'gmail',
+        'msg_005',
+        1,
+        3,
+        2,
+        2,
+        2,
+        isoHoursAgo(16),
+        isoHoursAgo(16),
+      ],
+      [
+        'inbound',
+        'inbox',
+        'received',
+        'nadia@helioshealth.io',
+        'Nadia Bennani',
+        'priya@pulsecrm.io',
+        'Priya Nair',
+        'QBR Recap + Marketing Hub Expansion Interest',
+        'Hi Priya,\n\nOur team loved the QBR recap. We are seeing 9.4/10 satisfaction internally and would like to explore adding Marketing Hub campaigns in Q1.\n\nBest,\nNadia',
+        'Our team loved the QBR recap. We are seeing 9.4/10 satisfaction internally and would like to explore...',
+        'thr_helios_01',
+        'gmail',
+        'msg_006',
+        1,
+        13,
+        8,
+        10,
+        4,
+        isoHoursAgo(24),
+        isoHoursAgo(24),
+      ],
+    ]
+    for (const em of seedEmails) insertEmail.run(...em)
+  }
 }
 
 export function seedDatabase(db: DatabaseSync, force = false): void {
@@ -316,6 +603,8 @@ export function seedDatabase(db: DatabaseSync, force = false): void {
 
   db.exec('PRAGMA foreign_keys = OFF;')
   db.exec(`
+    DELETE FROM emails;
+    DELETE FROM meetings;
     DELETE FROM webhook_deliveries;
     DELETE FROM webhooks;
     DELETE FROM integrations;

@@ -383,6 +383,39 @@ export function createApiRouter(db: DatabaseSync): express.Router {
       )
       .all() as unknown as Task[]
 
+    const upcomingMeetingsCount = (
+      db
+        .prepare(`SELECT COUNT(*) as c FROM meetings WHERE status = 'scheduled'`)
+        .get() as { c: number }
+    ).c
+
+    const unreadEmailsCount = (
+      db
+        .prepare(`SELECT COUNT(*) as c FROM emails WHERE folder = 'inbox' AND is_read = 0`)
+        .get() as { c: number }
+    ).c
+
+    const upcomingMeetings = db
+      .prepare(
+        `SELECT m.*,
+                (c.first_name || ' ' || c.last_name) as contact_name,
+                c.lifecycle_stage as contact_lifecycle,
+                c.lead_status as contact_lead_status,
+                co.name as company_name,
+                d.title as deal_title,
+                o.name as owner_name,
+                o.avatar_color as owner_color
+         FROM meetings m
+         LEFT JOIN contacts c ON c.id = m.contact_id
+         LEFT JOIN companies co ON co.id = m.company_id
+         LEFT JOIN deals d ON d.id = m.deal_id
+         LEFT JOIN owners o ON o.id = m.owner_id
+         WHERE m.status = 'scheduled'
+         ORDER BY m.start_time ASC
+         LIMIT 5`
+      )
+      .all() as unknown as DashboardData['upcomingMeetings']
+
     const payload: DashboardData = {
       kpis: {
         openPipelineValue: Math.round(openPipelineValue),
@@ -394,6 +427,8 @@ export function createApiRouter(db: DatabaseSync): express.Router {
         openDealsCount,
         openTicketsCount,
         overdueTasksCount,
+        upcomingMeetingsCount,
+        unreadEmailsCount,
       },
       funnel,
       monthlyRevenue: monthBuckets.map(({ month, won, pipeline }) => ({
@@ -404,6 +439,7 @@ export function createApiRouter(db: DatabaseSync): express.Router {
       lifecycleBreakdown,
       recentActivities,
       upcomingTasks,
+      upcomingMeetings,
     }
 
     res.json(payload)
@@ -576,7 +612,14 @@ export function createApiRouter(db: DatabaseSync): express.Router {
       )
       .all(id)
 
-    res.json({ record, company, deals, tickets, tasks, activities })
+    const meetings = db
+      .prepare('SELECT * FROM meetings WHERE contact_id = ? ORDER BY start_time DESC')
+      .all(id)
+    const emails = db
+      .prepare('SELECT * FROM emails WHERE contact_id = ? ORDER BY sent_at DESC LIMIT 10')
+      .all(id)
+
+    res.json({ record, company, deals, tickets, tasks, activities, meetings, emails })
   })
 
   router.post('/contacts', (req, res) => {
@@ -816,7 +859,14 @@ export function createApiRouter(db: DatabaseSync): express.Router {
       )
       .all(id)
 
-    res.json({ record, contacts, deals, tickets, tasks, activities })
+    const meetings = db
+      .prepare('SELECT * FROM meetings WHERE company_id = ? ORDER BY start_time DESC')
+      .all(id)
+    const emails = db
+      .prepare('SELECT * FROM emails WHERE company_id = ? ORDER BY sent_at DESC LIMIT 10')
+      .all(id)
+
+    res.json({ record, contacts, deals, tickets, tasks, activities, meetings, emails })
   })
 
   router.post('/companies', (req, res) => {

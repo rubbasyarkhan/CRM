@@ -14,7 +14,9 @@ import { ContactsPage } from './pages/ContactsPage.tsx'
 import { DashboardPage } from './pages/DashboardPage.tsx'
 import { DealsPage } from './pages/DealsPage.tsx'
 import { IntegrationsPage } from './pages/IntegrationsPage.tsx'
+import { MailPage } from './pages/MailPage.tsx'
 import { MarketingPage } from './pages/MarketingPage.tsx'
+import { MeetingsPage } from './pages/MeetingsPage.tsx'
 import { SettingsPage } from './pages/SettingsPage.tsx'
 import { TasksPage } from './pages/TasksPage.tsx'
 import { TicketsPage } from './pages/TicketsPage.tsx'
@@ -109,6 +111,8 @@ export function App() {
           dashboard
             ? {
                 openDeals: dashboard.kpis.openDealsCount,
+                upcomingMeetings: dashboard.kpis.upcomingMeetingsCount,
+                unreadEmails: dashboard.kpis.unreadEmailsCount,
                 openTickets: dashboard.kpis.openTicketsCount,
                 overdueTasks: dashboard.kpis.overdueTasksCount,
               }
@@ -132,6 +136,7 @@ export function App() {
             <DashboardPage
               data={dashboard}
               onNavigate={setRoute}
+              onOpenRecord={setDrawerTarget}
               onRefresh={() => triggerDataRefresh()}
               onToast={pushToast}
             />
@@ -150,6 +155,26 @@ export function App() {
               refreshKey={refreshKey}
               onOpenRecord={setDrawerTarget}
               onCreateCompany={() => openCreate('company')}
+            />
+          )}
+
+          {route === 'meetings' && (
+            <MeetingsPage
+              authState={authState}
+              activeOwnerId={activeOwnerId}
+              refreshKey={refreshKey}
+              onOpenRecord={setDrawerTarget}
+              onChanged={(msg) => triggerDataRefresh(msg || undefined)}
+            />
+          )}
+
+          {route === 'mail' && (
+            <MailPage
+              authState={authState}
+              activeOwnerId={activeOwnerId}
+              refreshKey={refreshKey}
+              onOpenRecord={setDrawerTarget}
+              onChanged={(msg) => triggerDataRefresh(msg || undefined)}
             />
           )}
 

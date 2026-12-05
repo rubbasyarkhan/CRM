@@ -1,8 +1,10 @@
 import {
   Building2,
+  Calendar,
   CheckSquare,
   ChevronLeft,
   ChevronRight,
+  Inbox,
   Kanban,
   LayoutDashboard,
   LifeBuoy,
@@ -19,6 +21,8 @@ export type NavRoute =
   | 'contacts'
   | 'companies'
   | 'deals'
+  | 'meetings'
+  | 'mail'
   | 'tickets'
   | 'tasks'
   | 'marketing'
@@ -33,6 +37,8 @@ interface SidebarProps {
   onToggleCollapse: () => void
   badges?: {
     openDeals?: number
+    upcomingMeetings?: number
+    unreadEmails?: number
     openTickets?: number
     overdueTasks?: number
   }
@@ -86,13 +92,13 @@ export function Sidebar({
         </div>
 
         <div>
-          {!collapsed && <div className="nav-section-label">CRM & Sales</div>}
+          {!collapsed && <div className="nav-section-label">CRM & Lead Gen</div>}
           <div className="nav-list">
             <button
               id="nav-contacts"
               className={`nav-item ${activeRoute === 'contacts' ? 'active' : ''}`}
               onClick={() => onNavigate('contacts')}
-              title="Contacts"
+              title="Contacts & Clients"
             >
               <Users size={18} />
               {!collapsed && <span>Contacts</span>}
@@ -105,6 +111,43 @@ export function Sidebar({
             >
               <Building2 size={18} />
               {!collapsed && <span>Companies</span>}
+            </button>
+            <button
+              id="nav-meetings"
+              className={`nav-item ${activeRoute === 'meetings' ? 'active' : ''}`}
+              onClick={() => onNavigate('meetings')}
+              title="Meetings & Calendly"
+            >
+              <Calendar size={18} />
+              {!collapsed && (
+                <>
+                  <span>Meetings</span>
+                  {badges?.upcomingMeetings ? (
+                    <span className="nav-badge">{badges.upcomingMeetings}</span>
+                  ) : null}
+                </>
+              )}
+            </button>
+            <button
+              id="nav-mail"
+              className={`nav-item ${activeRoute === 'mail' ? 'active' : ''}`}
+              onClick={() => onNavigate('mail')}
+              title="Mail Inbox"
+            >
+              <Inbox size={18} />
+              {!collapsed && (
+                <>
+                  <span>Mail Inbox</span>
+                  {badges?.unreadEmails ? (
+                    <span
+                      className="nav-badge"
+                      style={{ background: 'rgba(0, 145, 174, 0.35)', color: '#aef0ff' }}
+                    >
+                      {badges.unreadEmails}
+                    </span>
+                  ) : null}
+                </>
+              )}
             </button>
             <button
               id="nav-deals"

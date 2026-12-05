@@ -2,6 +2,7 @@ import {
   Activity,
   ArrowUpRight,
   Building2,
+  Calendar,
   CheckCircle2,
   DollarSign,
   LifeBuoy,
@@ -11,27 +12,38 @@ import {
 } from 'lucide-react'
 import type { DashboardData } from '../../shared/types.ts'
 import { api } from '../api.ts'
+import type { DrawerTarget } from '../components/RecordDrawer.tsx'
 import type { NavRoute } from '../components/Sidebar.tsx'
 import {
   formatCompactCurrency,
   formatCurrency,
   formatRelativeTime,
+  lifecycleBadgeClass,
+  lifecycleLabel,
   priorityBadgeClass,
 } from '../utils.ts'
 
 interface DashboardPageProps {
   data: DashboardData | null
   onNavigate: (route: NavRoute) => void
+  onOpenRecord: (target: DrawerTarget) => void
   onRefresh: () => void
   onToast: (msg: string) => void
 }
 
-export function DashboardPage({ data, onNavigate, onRefresh, onToast }: DashboardPageProps) {
+export function DashboardPage({
+  data,
+  onNavigate,
+  onOpenRecord,
+  onRefresh,
+  onToast,
+}: DashboardPageProps) {
   if (!data) {
     return <div className="empty-state">Loading live revenue analytics...</div>
   }
 
-  const { kpis, funnel, monthlyRevenue, recentActivities, upcomingTasks } = data
+  const { kpis, funnel, monthlyRevenue, recentActivities, upcomingTasks, upcomingMeetings = [] } =
+    data
   const maxFunnelAmount = Math.max(1, ...funnel.map((f) => f.amount))
   const maxMonthly = Math.max(
     1,
@@ -48,12 +60,20 @@ export function DashboardPage({ data, onNavigate, onRefresh, onToast }: Dashboar
     <div>
       <div className="page-header">
         <div className="page-title-group">
-          <h1>Revenue & CRM Dashboard</h1>
+          <h1>Revenue & Lead-Gen Dashboard</h1>
           <p className="page-subtitle">
-            Real-time Sales Pipeline, Weighted Forecast, Service SLA, and Activity Pulse
+            Real-time Sales Pipeline, Scheduled Calendly Meetings, Client Status, and Mail Pulse
           </p>
         </div>
         <div className="page-actions">
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => onNavigate('meetings')}
+          >
+            <Calendar size={15} />
+            <span>Meetings ({kpis.upcomingMeetingsCount ?? 0})</span>
+          </button>
           <button
             type="button"
             className="btn btn-secondary"
@@ -102,7 +122,7 @@ export function DashboardPage({ data, onNavigate, onRefresh, onToast }: Dashboar
 
         <div className="kpi-card">
           <div className="kpi-top">
-            <span>Contacts & Accounts</span>
+            <span>Clients & Accounts</span>
             <div className="kpi-icon" style={{ background: 'var(--indigo-soft)', color: 'var(--indigo)' }}>
               <Users size={17} />
             </div>
@@ -116,17 +136,87 @@ export function DashboardPage({ data, onNavigate, onRefresh, onToast }: Dashboar
 
         <div className="kpi-card">
           <div className="kpi-top">
-            <span>Open Support Tickets</span>
+            <span>Meetings & Inbox</span>
             <div className="kpi-icon" style={{ background: 'var(--amber-soft)', color: 'var(--amber)' }}>
               <LifeBuoy size={17} />
             </div>
           </div>
-          <div className="kpi-value tabular">{kpis.openTicketsCount}</div>
+          <div className="kpi-value tabular">{kpis.upcomingMeetingsCount ?? 0}</div>
           <div className="kpi-meta">
-            {kpis.overdueTasksCount} overdue task{kpis.overdueTasksCount === 1 ? '' : 's'}
+            {kpis.unreadEmailsCount ?? 0} unread email{(kpis.unreadEmailsCount ?? 0) === 1 ? '' : 's'} ·{' '}
+            {kpis.openTicketsCount} open tickets
           </div>
         </div>
       </section>
+
+      {/* UPCOMING CALENDLY MEETINGS STRIP */}
+      {upcomingMeetings.length > 0 && (
+        <div className="card" style={{ marginBottom: 18 }}>
+          <div className="card-header">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Calendar size={16} color="var(--teal)" />
+              <h2>Upcoming Scheduled Meetings (Calendly)</h2>
+            </div>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => onNavigate('meetings')}
+            >
+              Manage All Meetings
+            </button>
+          </div>
+          <div className="table-wrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Time</th>
+                  <th>Meeting</th>
+                  <th>Client & Company</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {upcomingMeetings.map((m) => (
+                  <tr
+                    key={m.id}
+                    onClick={() =>
+                      m.contact_id
+                        ? onOpenRecord({ type: 'contact', id: m.contact_id })
+                        : onNavigate('meetings')
+                    }
+                  >
+                    <td className="tabular" style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>
+                      {new Date(m.start_time).toLocaleString('en-US', {
+                        month: 'short',
+                        day: 'numeric',
+                        hour: 'numeric',
+                        minute: '2-digit',
+                      })}
+                    </td>
+                    <td>
+                      <div style={{ fontWeight: 600 }}>{m.title}</div>
+                      <div className="sub-text">{m.event_type}</div>
+                    </td>
+                    <td>
+                      <div className="record-link">{m.contact_name || m.invitee_name}</div>
+                      <div className="sub-text">{m.company_name || m.invitee_email}</div>
+                    </td>
+                    <td>
+                      {m.contact_lifecycle ? (
+                        <span className={`badge ${lifecycleBadgeClass(m.contact_lifecycle)}`}>
+                          {lifecycleLabel(m.contact_lifecycle)}
+                        </span>
+                      ) : (
+                        <span className="badge badge-teal">Scheduled</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       {/* CHARTS ROW */}
       <div className="dashboard-grid">
@@ -330,3 +420,4 @@ export function DashboardPage({ data, onNavigate, onRefresh, onToast }: Dashboar
     </div>
   )
 }
+

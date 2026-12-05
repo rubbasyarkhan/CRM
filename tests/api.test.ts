@@ -385,4 +385,126 @@ describe('PulseCRM API End-to-End Integration Tests', () => {
     assert.equal(logs.status, 200)
     assert.ok(logs.data.some((l) => l.action === 'webhook.inbound_lead'))
   })
+
+  it('ingests Calendly bookings (create + cancel) and auto-populates Contact, Company, Deal, Meeting, and Timeline', async () => {
+    // Reject unauthorized Calendly webhook
+    const unauth = await apiJson<{ error: string }>('/api/webhooks/calendly', {
+      method: 'POST',
+      body: JSON.stringify({ event: 'invitee.created', payload: { email: 'noauth@example.com' } }),
+    })
+    assert.equal(unauth.status, 401)
+
+    const authMe = await apiJson<{ inboundWebhookToken: string }>('/api/auth/me')
+    const externalUri = 'https://api.calendly.com/scheduled_events/evt_test_999/invitees/inv_999'
+
+    const booked = await apiJson<{
+      meeting: { id: number; status: string; source: string; company_name: string }
+      contactId: number
+      contactCreated: boolean
+      dealId: number | null
+    }>('/api/webhooks/calendly', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Webhook-Token': authMe.data.inboundWebhookToken,
+      },
+      body: JSON.stringify({
+        event: 'invitee.created',
+        payload: {
+          uri: externalUri,
+          name: 'Priya Sharma',
+          email: 'priya.sharma@novafintech.io',
+          questions_and_answers: [
+            { question: 'Company Name', answer: 'Nova FinTech' },
+            { question: 'Goal', answer: 'Automate B2B lead generation' },
+          ],
+          scheduled_event: {
+            name: 'Lead Gen Discovery (30m)',
+            start_time: new Date(Date.now() + 24 * 3600 * 1000).toISOString(),
+            location: { join_url: 'https://zoom.us/j/555123456' },
+          },
+        },
+      }),
+    })
+    assert.equal(booked.status, 201)
+    assert.equal(booked.data.contactCreated, true)
+    assert.equal(booked.data.meeting.source, 'calendly')
+    assert.equal(booked.data.meeting.company_name, 'Nova FinTech')
+    assert.ok(booked.data.dealId !== null)
+
+    // Verify contact detail now includes the meeting
+    const detail = await apiJson<{
+      record: { lifecycle_stage: string }
+      meetings: Array<{ id: number; status: string }>
+    }>(`/api/contacts/${booked.data.contactId}`)
+    assert.equal(detail.status, 200)
+    assert.equal(detail.data.record.lifecycle_stage, 'sql')
+    assert.ok(detail.data.meetings.some((m) => m.id === booked.data.meeting.id))
+
+    // Cancel via Calendly webhook -> status transitions to canceled
+    const canceled = await apiJson<{ meeting: { status: string } }>('/api/webhooks/calendly', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Webhook-Token': authMe.data.inboundWebhookToken,
+      },
+      body: JSON.stringify({
+        event: 'invitee.canceled',
+        payload: { uri: externalUri, email: 'priya.sharma@novafintech.io' },
+      }),
+    })
+    assert.equal(canceled.status, 200)
+    assert.equal(canceled.data.meeting.status, 'canceled')
+  })
+
+  it('syncs inbound client emails and sends outbound replies linked to client profiles', async () => {
+    const authMe = await apiJson<{ inboundWebhookToken: string }>('/api/auth/me')
+
+    const inbound = await apiJson<{
+      email: { id: number; folder: string; contact_id: number; company_name: string }
+      contactCreated: boolean
+    }>('/api/webhooks/mail/inbound', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Webhook-Token': authMe.data.inboundWebhookToken,
+      },
+      body: JSON.stringify({
+        from_name: 'Carlos Vega',
+        from_email: 'carlos@summitdata.ai',
+        subject: 'Enterprise Lead Gen Pricing Inquiry',
+        body: 'Hi, we want to connect Calendly and Gmail for 20 reps.',
+        provider: 'gmail',
+      }),
+    })
+    assert.equal(inbound.status, 201)
+    assert.equal(inbound.data.contactCreated, true)
+    assert.equal(inbound.data.email.folder, 'inbox')
+    assert.equal(inbound.data.email.company_name, 'Summitdata')
+
+    // Send outbound reply
+    const sent = await apiJson<{ id: number; folder: string; contact_id: number }>(
+      '/api/emails/send',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          to_email: 'carlos@summitdata.ai',
+          to_name: 'Carlos Vega',
+          subject: 'Re: Enterprise Lead Gen Pricing Inquiry',
+          body: 'Thanks Carlos! Here is my Calendly link to book a quick demo.',
+          contact_id: inbound.data.email.contact_id,
+        }),
+      }
+    )
+    assert.equal(sent.status, 201)
+    assert.equal(sent.data.folder, 'sent')
+
+    // Verify both emails appear on contact detail
+    const detail = await apiJson<{ emails: Array<{ id: number; direction: string }> }>(
+      `/api/contacts/${inbound.data.email.contact_id}`
+    )
+    assert.equal(detail.status, 200)
+    assert.ok(detail.data.emails.some((e) => e.direction === 'inbound'))
+    assert.ok(detail.data.emails.some((e) => e.direction === 'outbound'))
+  })
 })

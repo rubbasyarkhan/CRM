@@ -11,7 +11,9 @@ import type {
   DashboardData,
   Deal,
   DealDetail,
+  EmailMessage,
   IntegrationApp,
+  Meeting,
   OutboundWebhook,
   Owner,
   PipelineStage,
@@ -269,6 +271,77 @@ export const api = {
     ),
   deleteWorkflow: (id: number) =>
     request<{ deleted: boolean }>(`/api/workflows/${id}`, { method: 'DELETE' }),
+
+  // Meetings & Calendly
+  getMeetings: (params?: { status?: string; search?: string }) => {
+    const qs = new URLSearchParams()
+    if (params?.status && params.status !== 'all') qs.set('status', params.status)
+    if (params?.search) qs.set('search', params.search)
+    const suffix = qs.toString() ? `?${qs.toString()}` : ''
+    return request<Meeting[]>(`/api/meetings${suffix}`)
+  },
+  createMeeting: (data: Partial<Meeting> & { company_name?: string }) =>
+    request<Meeting>('/api/meetings', { method: 'POST', body: JSON.stringify(data) }),
+  updateMeeting: (id: number, data: Partial<Meeting>) =>
+    request<Meeting>(`/api/meetings/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  deleteMeeting: (id: number) =>
+    request<{ deleted: boolean; id: number }>(`/api/meetings/${id}`, { method: 'DELETE' }),
+  syncCalendly: (apiKey?: string) =>
+    request<{ synced: number; message: string }>('/api/calendly/sync', {
+      method: 'POST',
+      body: JSON.stringify(apiKey ? { api_key: apiKey } : {}),
+    }),
+  simulateCalendlyBooking: (data: {
+    name: string
+    email: string
+    company?: string
+    event_type?: string
+    notes?: string
+  }) =>
+    request<{ meeting: Meeting; contactId: number; contactCreated: boolean; dealId: number | null }>(
+      '/api/calendly/simulate-booking',
+      { method: 'POST', body: JSON.stringify(data) }
+    ),
+
+  // Mail Inbox & Send
+  getEmails: (params?: { folder?: string; search?: string; contactId?: number }) => {
+    const qs = new URLSearchParams()
+    if (params?.folder && params.folder !== 'all') qs.set('folder', params.folder)
+    if (params?.search) qs.set('search', params.search)
+    if (params?.contactId) qs.set('contactId', String(params.contactId))
+    const suffix = qs.toString() ? `?${qs.toString()}` : ''
+    return request<EmailMessage[]>(`/api/emails${suffix}`)
+  },
+  sendEmail: (data: {
+    to_email: string
+    to_name?: string
+    subject: string
+    body: string
+    contact_id?: number | null
+    company_id?: number | null
+    deal_id?: number | null
+    thread_id?: string
+    owner_id?: number
+  }) =>
+    request<EmailMessage>('/api/emails/send', { method: 'POST', body: JSON.stringify(data) }),
+  markEmailRead: (id: number, is_read: boolean) =>
+    request<{ id: number; is_read: number }>(`/api/emails/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ is_read }),
+    }),
+  deleteEmail: (id: number) =>
+    request<{ deleted: boolean; id: number }>(`/api/emails/${id}`, { method: 'DELETE' }),
+  simulateInboundEmail: (data?: {
+    from_name?: string
+    from_email?: string
+    company?: string
+    subject?: string
+    body?: string
+  }) =>
+    request<{ email: EmailMessage; contactCreated: boolean }>('/api/emails/simulate-inbound', {
+      method: 'POST',
+      body: JSON.stringify(data ?? {}),
+    }),
 
   // Admin
   resetDemoData: () =>
