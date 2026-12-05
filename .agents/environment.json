@@ -1,0 +1,9 @@
+{
+  "install": "npm ci --no-audit --no-fund",
+  "terminals": [
+    {
+      "name": "PulseCRM Dev",
+      "command": "npm run dev"
+    }
+  ]
+}
