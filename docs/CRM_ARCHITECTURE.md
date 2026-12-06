@@ -109,7 +109,7 @@ erDiagram
 9. `campaigns` — Marketing email campaigns (`id`, `name`, `subject`, `body`, `segment`, `status`, `sent_count`, `open_count`, `click_count`, `reply_count`, `sent_at`, `created_at`).
 10. `workflows` & `workflow_runs` — Automation rules and execution audit history (`trigger_type`, `trigger_value`, `action_type`, `action_config`, `is_active`, `run_count`, `last_run_at`).
 11. `sessions`, `api_keys`, `audit_logs`, `workspace_settings` — `scrypt` authentication sessions, SHA-256 scoped API keys (`pk_live_...`), security settings, and immutable audit logs.
-12. `integrations`, `webhooks`, `webhook_deliveries` — 16 HubSpot ecosystem connectors (masked credentials) and HMAC-SHA256 signed outbound webhooks.
+12. `integrations`, `webhooks`, `webhook_deliveries` — 24 HubSpot ecosystem connectors (masked credentials) across Scheduling, Email, Messaging, Sales Intelligence, Ads/Forms, and Billing/Support, plus HMAC-SHA256 signed outbound webhooks.
 13. `meetings` & `emails` — Calendly scheduled/completed meetings and two-way CRM inbox/sent client email threads linked to Contacts, Companies, and Deals.
 14. `lead_forms` — No-code embeddable lead capture forms with auto-deal creation and Calendly redirect URLs.
 15. `sequences` & `sequence_enrollments` — Multi-step personalized outbound cadences with smart auto-stop on reply or Calendly booking.

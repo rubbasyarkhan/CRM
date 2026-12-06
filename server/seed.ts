@@ -186,6 +186,86 @@ const HUBSPOT_INTEGRATIONS = [
     '{}',
     0,
   ],
+  [
+    'whatsapp',
+    'WhatsApp Business Cloud',
+    'messaging',
+    'Capture inbound WhatsApp lead inquiries, send template follow-ups, and log chats on Contact timelines.',
+    'api_key',
+    'disconnected',
+    '{}',
+    0,
+  ],
+  [
+    'microsoft_teams',
+    'Microsoft Teams',
+    'messaging',
+    'Broadcast instant deal-won, Calendly booking, and hot-lead notifications to Microsoft Teams channels.',
+    'webhook',
+    'disconnected',
+    '{}',
+    0,
+  ],
+  [
+    'apollo',
+    'Apollo.io Lead Enrichment',
+    'marketing',
+    'Sync verified B2B emails, direct phone numbers, job titles, and outbound prospect lists.',
+    'api_key',
+    'disconnected',
+    '{}',
+    0,
+  ],
+  [
+    'linkedin_sales_nav',
+    'LinkedIn Sales Navigator',
+    'marketing',
+    'Import target decision-makers, InMail activity, and account buying signals straight into Contacts.',
+    'oauth2',
+    'disconnected',
+    '{}',
+    0,
+  ],
+  [
+    'clearbit_clay',
+    'Clay & Clearbit Enrichment',
+    'marketing',
+    'Auto-enrich inbound leads with company headcount, revenue, tech stack, and funding rounds.',
+    'webhook',
+    'disconnected',
+    '{}',
+    0,
+  ],
+  [
+    'meta_lead_ads',
+    'Meta (Facebook & Instagram) Lead Ads',
+    'marketing',
+    'Ingest Facebook & Instagram Lead Ad submissions in real time with automatic MQL lead scoring.',
+    'webhook',
+    'disconnected',
+    '{}',
+    0,
+  ],
+  [
+    'quickbooks',
+    'QuickBooks Online',
+    'commerce',
+    'Convert accepted CRM Quotes into QuickBooks invoices and sync customer payment status.',
+    'oauth2',
+    'disconnected',
+    '{}',
+    0,
+  ],
+  [
+    'zendesk_intercom',
+    'Intercom & Zendesk',
+    'developer',
+    'Sync live website chat conversations and support tickets onto unified 3-column Contact timelines.',
+    'api_key',
+    'disconnected',
+    '{}',
+    0,
+  ],
 ] as const
 
 export function ensureSecurityAndIntegrationsSeeded(db: DatabaseSync): void {
@@ -222,11 +302,11 @@ export function ensureSecurityAndIntegrationsSeeded(db: DatabaseSync): void {
     }
   }
 
-  // Ensure all 16 HubSpot ecosystem connectors exist
+  // Ensure all 24 HubSpot-parity ecosystem connectors exist (idempotent upsert)
   const existingIntegrations = (
     db.prepare('SELECT COUNT(*) as c FROM integrations').get() as { c: number }
   ).c
-  if (existingIntegrations === 0) {
+  if (existingIntegrations < HUBSPOT_INTEGRATIONS.length) {
     const insertInt = db.prepare(`
       INSERT OR IGNORE INTO integrations
         (slug, name, category, description, auth_type, status, config_json, sync_count, last_synced_at, connected_at, updated_at)

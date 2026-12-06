@@ -3,8 +3,10 @@ import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
 export function createDatabase(dbPath?: string): DatabaseSync {
-  const resolvedPath =
-    dbPath ?? path.resolve(process.cwd(), 'data', 'crm.sqlite')
+  const defaultPath = process.env.VERCEL
+    ? path.join('/tmp', 'pulsecrm.sqlite')
+    : path.resolve(process.cwd(), 'data', 'crm.sqlite')
+  const resolvedPath = dbPath ?? process.env.CRM_DB_PATH ?? defaultPath
 
   if (resolvedPath !== ':memory:') {
     fs.mkdirSync(path.dirname(resolvedPath), { recursive: true })
@@ -13,7 +15,11 @@ export function createDatabase(dbPath?: string): DatabaseSync {
   const db = new DatabaseSync(resolvedPath)
   db.exec('PRAGMA foreign_keys = ON;')
   if (resolvedPath !== ':memory:') {
-    db.exec('PRAGMA journal_mode = WAL;')
+    try {
+      db.exec('PRAGMA journal_mode = WAL;')
+    } catch {
+      // Fallback to default journal mode on restricted serverless filesystems
+    }
   }
 
   db.exec(`

@@ -17,10 +17,11 @@ data/
 *.sqlite-shm
 *.sqlite-wal
 
-# Env files
+# Env & deployment state
 .env
 .env.*
 !.env.example
+.vercel
 
 # Editor directories and files
 .vscode/*

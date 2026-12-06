@@ -4,11 +4,14 @@
   "version": "1.0.0",
   "description": "PulseCRM — HubSpot-inspired full-stack CRM platform with Contacts, Companies, Deals Kanban, Tickets, Tasks, Marketing Campaigns, and Workflow Automation",
   "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
   "scripts": {
     "dev": "concurrently -n API,WEB -c cyan,magenta \"npm run dev:server\" \"npm run dev:client\"",
     "dev:server": "tsx watch server/index.ts",
     "dev:client": "vite --port 5173",
-    "build": "tsc -b && vite build",
+    "build": "tsc -b && vite build && esbuild server/vercelHandler.ts --bundle --platform=node --format=esm --packages=external --outfile=api/index.js",
     "start": "NODE_ENV=production tsx server/index.ts",
     "typecheck": "tsc -b --noEmit",
     "lint": "oxlint",

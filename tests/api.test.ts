@@ -309,7 +309,7 @@ describe('PulseCRM API End-to-End Integration Tests', () => {
   it('connects HubSpot ecosystem apps with masked secrets, blocks SSRF URLs, and runs webhooks + inbound lead capture', async () => {
     const apps = await apiJson<Array<{ slug: string; status: string }>>('/api/integrations')
     assert.equal(apps.status, 200)
-    assert.equal(apps.data.length, 16)
+    assert.equal(apps.data.length, 24)
 
     // SSRF guard blocks loopback webhook URL
     const ssrf = await apiJson<{ error: string }>('/api/integrations/slack/connect', {
@@ -720,5 +720,41 @@ describe('PulseCRM API End-to-End Integration Tests', () => {
     )
     assert.equal(updatedDeal.data.record.stage, 'closed_won')
     assert.equal(updatedDeal.data.record.amount, 43200)
+  })
+
+  it('normalizes Vercel serverless API rewrite paths cleanly and exposes all 24 native connectors', async () => {
+    const { normalizeVercelApiUrl } = await import('../server/vercelHandler.ts')
+    assert.equal(
+      normalizeVercelApiUrl('/api?__path=contacts&minScore=70'),
+      '/api/contacts?minScore=70'
+    )
+    assert.equal(
+      normalizeVercelApiUrl('/api/deals?stage=closed_won&__path=deals'),
+      '/api/deals?stage=closed_won'
+    )
+    assert.equal(normalizeVercelApiUrl('/health'), '/api/health')
+
+    const integrations = await apiJson<Array<{ slug: string; category: string }>>(
+      '/api/integrations'
+    )
+    assert.equal(integrations.status, 200)
+    assert.equal(integrations.data.length, 24)
+    for (const expectedSlug of [
+      'calendly',
+      'gmail',
+      'whatsapp',
+      'microsoft_teams',
+      'apollo',
+      'linkedin_sales_nav',
+      'clearbit_clay',
+      'meta_lead_ads',
+      'quickbooks',
+      'zendesk_intercom',
+    ]) {
+      assert.ok(
+        integrations.data.some((item) => item.slug === expectedSlug),
+        `Expected native integration ${expectedSlug} to be registered`
+      )
+    }
   })
 })

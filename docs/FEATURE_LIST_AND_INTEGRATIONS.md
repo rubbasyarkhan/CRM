@@ -24,18 +24,18 @@ This document is the master product roadmap for **PulseCRM**, organized feature-
 
 ---
 
-## 2. HubSpot Ecosystem Integrations & Developer Platform
+## 2. HubSpot Ecosystem Integrations & Developer Platform (24 Native + 6,000+ via Webhooks/API)
 
 | # | Category | Connectors & Capabilities | Status |
 | :--- | :--- | :--- | :--- |
-| I1 | **Integrations Marketplace UI** | Unified directory with category filtering, connection status, masked credential config, Test/Sync action, and disconnect cleanup | **Built** |
-| I2 | **Email & Calendar** | **Gmail / Google Workspace**, **Google Calendar**, **Microsoft 365 / Outlook**, **Calendly** | **Built** |
-| I3 | **Messaging & Video** | **Slack** (real-time alerts), **Zoom**, **Twilio (SMS & Voice)** | **Built** |
-| I4 | **Commerce & E-Signature** | **Stripe** (billing & MRR sync), **Shopify** (e-commerce orders & LTV), **DocuSign** (contracts on `Contract Sent`) | **Built** |
-| I5 | **Marketing & Lead Capture** | **Typeform**, **Google Ads**, **LinkedIn Ads**, plus live **Inbound Lead Capture API** (`POST /api/webhooks/inbound/lead`) with copyable cURL/JSON snippet | **Built** |
-| I6 | **Engineering & Automation** | **Zapier / Make**, **Jira**, **GitHub** | **Built** |
-| I7 | **Outbound Webhooks (HMAC-SHA256)** | Subscribe to `contact.created`, `deal.stage_changed`, `ticket.created`, `*`; signed with `X-PulseCRM-Signature`; live Test Event & delivery history log | **Built** |
-| I8 | **Live OAuth2 Token Sync Workers** | Real background polling/push sync for Gmail, Google Calendar, Stripe webhooks, and Slack slash commands | Planned |
+| I1 | **Integrations Marketplace UI** | Unified directory of **24 native connectors** with category filtering, connection status, masked credential config, Test/Sync action, and disconnect cleanup | **Built** |
+| I2 | **Email & Calendar (4)** | **Gmail / Google Workspace**, **Google Calendar**, **Microsoft 365 / Outlook**, **Calendly** (live webhook + API pull) | **Built** |
+| I3 | **Messaging, Video & Voice (5)** | **Slack**, **Microsoft Teams**, **WhatsApp Business Cloud**, **Zoom Meetings**, **Twilio (SMS & Voice)** | **Built** |
+| I4 | **Lead Sourcing & Enrichment (3)** | **Apollo.io**, **LinkedIn Sales Navigator**, **Clay & Clearbit Enrichment** | **Built** |
+| I5 | **Marketing, Forms & Paid Ads (4)** | **Meta (Facebook & Instagram) Lead Ads**, **Google Ads**, **LinkedIn Ads**, **Typeform**, plus live **Inbound Lead Capture API** | **Built** |
+| I6 | **Commerce, Accounting & E-Sign (4)** | **Stripe Billing**, **QuickBooks Online**, **Shopify**, **DocuSign eSignature** | **Built** |
+| I7 | **Support, Dev & Automation (4 + 6,000+)** | **Zapier & Make (6,000+ apps)**, **Intercom & Zendesk**, **Jira Software**, **GitHub** | **Built** |
+| I8 | **Outbound Webhooks (HMAC-SHA256)** | Subscribe to `contact.created`, `deal.stage_changed`, `ticket.created`, `meeting.scheduled`, `*`; signed with `X-PulseCRM-Signature`; live Test Event & delivery history log | **Built** |
 
 ---
 

@@ -15,7 +15,7 @@ A complete, working HubSpot-inspired Customer Relationship Management (CRM) plat
 - **Tasks Queue**: Smart tabs (`All`, `Open`, `Due Today`, `Overdue`, `Completed`) with one-click completion and linked record jumps.
 - **Marketing Hub (Email Campaigns)**: Segment contacts by lifecycle stage, launch campaigns with live delivery & engagement metrics, and automatically log campaign touches onto contact timelines.
 - **Operations Hub (Workflow Automation)**: Active/paused trigger → action workflows with live manual and event-driven execution + persistent audit logs.
-- **Integrations Marketplace & Webhooks**: 16 HubSpot-style ecosystem connectors (Gmail, Google Calendar, Microsoft 365, Slack, Stripe, Shopify, Zoom, Twilio, DocuSign, Calendly, Typeform, Google Ads, LinkedIn Ads, Zapier/Make, Jira, GitHub), HMAC-SHA256 signed outbound webhooks, and live Inbound Lead Capture API.
+- **Integrations Marketplace & Webhooks**: **24 native third-party connectors** (Gmail, Google Calendar, Microsoft 365, Calendly, Slack, Microsoft Teams, WhatsApp Business, Zoom, Twilio, Apollo.io, LinkedIn Sales Navigator, Clay/Clearbit, Meta Lead Ads, Google Ads, LinkedIn Ads, Typeform, Stripe, QuickBooks Online, Shopify, DocuSign, Zapier/Make, Intercom/Zendesk, Jira, GitHub) + **6,000+ apps** via HMAC-SHA256 signed outbound webhooks, Inbound Lead/Mail/Calendly webhooks, and scoped REST API keys.
 - **Security & Access Control**: `scrypt` password auth, `HttpOnly` session cookies, RBAC roles, scoped SHA-256 API keys (`pk_live_...`), SSRF protection, rate limiting, strict HTTP security headers, and immutable Security Audit Logs.
 - **Productivity**: Global Cross-Object Command Search (`Cmd/Ctrl + K`), Unified Quick Create (`+`) modal, Pipeline Stage Probability editor, CSV exports, and one-click Demo Data Reset.
 
@@ -37,6 +37,15 @@ Open `http://localhost:5173` in your browser. The SQLite database (`data/crm.sql
 
 ---
 
+## Deploying to Vercel
+
+PulseCRM includes a pre-configured [vercel.json](vercel.json) and Node.js 22 Serverless API entry point ([api/index.ts](api/index.ts)):
+- Static React 19 + Vite bundle is served globally from `dist/`.
+- All `/api/*` endpoints run as a Node 22 Serverless Function (`server/db.ts` automatically uses `/tmp/pulsecrm.sqlite` on Vercel with automatic schema creation and demo seeding).
+- Import `rubbasyarkhan/CRM` into Vercel or run `npx vercel --prod`.
+
+---
+
 ## Scripts
 
 | Command | Description |
@@ -44,7 +53,7 @@ Open `http://localhost:5173` in your browser. The SQLite database (`data/crm.sql
 | `npm run dev` | Runs Express API (`:4000`) and Vite React app (`:5173`) concurrently |
 | `npm run build` | Type-checks and builds production bundle into `dist/` |
 | `npm start` | Starts Express server serving both `/api/*` and the production `dist/` bundle |
-| `npm run typecheck` | Runs strict TypeScript checks across `src/`, `server/`, `shared/`, and `tests/` |
+| `npm run typecheck` | Runs strict TypeScript checks across `src/`, `api/`, `server/`, `shared/`, and `tests/` |
 | `npm run lint` | Runs Oxlint static analysis |
 | `npm test` | Runs end-to-end API integration tests against in-memory SQLite |
 
