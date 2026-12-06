@@ -8,6 +8,10 @@ import type {
   CompanyDetail,
   Contact,
   ContactDetail,
+  CsvDuplicateMode,
+  CsvImportMapping,
+  CsvImportPreview,
+  CsvImportResult,
   DashboardData,
   Deal,
   DealDetail,
@@ -182,6 +186,23 @@ export const api = {
     request<Contact>(`/api/contacts/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
   deleteContact: (id: number) =>
     request<{ deleted: boolean }>(`/api/contacts/${id}`, { method: 'DELETE' }),
+  previewCsvImport: (csvText: string, mapping?: CsvImportMapping) =>
+    request<CsvImportPreview>('/api/contacts/import/preview', {
+      method: 'POST',
+      body: JSON.stringify({ csvText, mapping }),
+    }),
+  commitCsvImport: (data: {
+    csvText: string
+    mapping: CsvImportMapping
+    duplicateMode: CsvDuplicateMode
+    defaultLifecycle?: string
+    defaultSource?: string
+    ownerId?: number
+  }) =>
+    request<CsvImportResult>('/api/contacts/import/commit', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
 
   // Companies
   getCompanies: (params?: { search?: string; industry?: string }) => {

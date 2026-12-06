@@ -4,6 +4,7 @@ import type { AuthState, DashboardData, Owner, PipelineStage } from '../shared/t
 import { api } from './api.ts'
 import { AuthModal } from './components/AuthModal.tsx'
 import { CommandPalette } from './components/CommandPalette.tsx'
+import { CsvImportModal } from './components/CsvImportModal.tsx'
 import { type CreateEntityKind, QuickCreateModal } from './components/QuickCreateModal.tsx'
 import { type DrawerTarget, RecordDrawer } from './components/RecordDrawer.tsx'
 import { type NavRoute, Sidebar } from './components/Sidebar.tsx'
@@ -38,6 +39,7 @@ export function App() {
   const [refreshKey, setRefreshKey] = useState(0)
 
   const [searchOpen, setSearchOpen] = useState(false)
+  const [csvImportOpen, setCsvImportOpen] = useState(false)
   const [createModal, setCreateModal] = useState<{ open: boolean; kind: CreateEntityKind }>({
     open: false,
     kind: 'contact',
@@ -147,6 +149,7 @@ export function App() {
               refreshKey={refreshKey}
               onOpenRecord={setDrawerTarget}
               onCreateContact={() => openCreate('contact')}
+              onImportCsv={() => setCsvImportOpen(true)}
             />
           )}
 
@@ -275,6 +278,13 @@ export function App() {
         locked={mustSignIn}
         onClose={() => setAuthModalOpen(false)}
         onSuccess={(msg) => triggerDataRefresh(msg)}
+      />
+
+      <CsvImportModal
+        open={csvImportOpen}
+        activeOwnerId={activeOwnerId}
+        onClose={() => setCsvImportOpen(false)}
+        onImported={(msg) => triggerDataRefresh(msg)}
       />
 
       <div className="toast-stack" aria-live="polite">

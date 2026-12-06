@@ -507,4 +507,80 @@ describe('PulseCRM API End-to-End Integration Tests', () => {
     assert.ok(detail.data.emails.some((e) => e.direction === 'inbound'))
     assert.ok(detail.data.emails.some((e) => e.direction === 'outbound'))
   })
+
+  it('parses UTF-8 BOM CSV, auto-maps columns, previews duplicates, and commits bulk leads in skip and update modes', async () => {
+    const csvWithBom =
+      '\uFEFFFirst Name,Last Name,Work Email,Job Title,Company Name,Website,Phone\n' +
+      'Elena,Marquez,elena.marquez@stratosdata.io,"VP, Growth & Ops",Stratos Data Inc,https://www.stratosdata.io,+1-415-555-0191\n' +
+      'Hannah,Chen,hannah.chen@northstarcloud.io,Chief Engineering Officer,Northstar Cloud Systems,northstarcloud.io,+1-415-555-9999\n' +
+      'Bad,Row,not-an-email,Analyst,Bad Corp,bad.io,\n'
+
+    const preview = await apiJson<{
+      headers: string[]
+      suggestedMapping: { email: string; first_name?: string; company?: string; job_title?: string }
+      totalRows: number
+      validRows: number
+      duplicateEmails: number
+      invalidRows: number
+    }>('/api/contacts/import/preview', {
+      method: 'POST',
+      body: JSON.stringify({ csvText: csvWithBom }),
+    })
+    assert.equal(preview.status, 200)
+    assert.equal(preview.data.suggestedMapping.email, 'Work Email')
+    assert.equal(preview.data.suggestedMapping.company, 'Company Name')
+    assert.equal(preview.data.totalRows, 3)
+    assert.equal(preview.data.validRows, 1)
+    assert.equal(preview.data.duplicateEmails, 1)
+    assert.equal(preview.data.invalidRows, 1)
+
+    // 1. Commit in skip mode: creates Elena + Stratos Data Inc, skips Hannah, flags invalid row
+    const skipRes = await apiJson<{
+      createdContacts: number
+      updatedContacts: number
+      skippedDuplicates: number
+      createdCompanies: number
+      invalidRows: number
+    }>('/api/contacts/import/commit', {
+      method: 'POST',
+      body: JSON.stringify({
+        csvText: csvWithBom,
+        mapping: preview.data.suggestedMapping,
+        duplicateMode: 'skip',
+        defaultLifecycle: 'mql',
+        defaultSource: 'Apollo Outbound',
+      }),
+    })
+    assert.equal(skipRes.status, 201)
+    assert.equal(skipRes.data.createdContacts, 1)
+    assert.equal(skipRes.data.skippedDuplicates, 1)
+    assert.equal(skipRes.data.createdCompanies, 1)
+    assert.equal(skipRes.data.invalidRows, 1)
+
+    // 2. Commit in update mode: updates existing Hannah's job_title and Elena without duplicating companies
+    const updateRes = await apiJson<{
+      createdContacts: number
+      updatedContacts: number
+      createdCompanies: number
+    }>('/api/contacts/import/commit', {
+      method: 'POST',
+      body: JSON.stringify({
+        csvText: csvWithBom,
+        mapping: preview.data.suggestedMapping,
+        duplicateMode: 'update',
+      }),
+    })
+    assert.equal(updateRes.status, 201)
+    assert.equal(updateRes.data.createdContacts, 0)
+    assert.equal(updateRes.data.updatedContacts, 2)
+    assert.equal(updateRes.data.createdCompanies, 0)
+
+    // Verify quoted comma job title preserved cleanly on Elena
+    const contacts = await apiJson<Array<{ email: string; job_title: string; company_name: string }>>(
+      '/api/contacts?search=stratosdata'
+    )
+    assert.equal(contacts.data.length, 1)
+    assert.equal(contacts.data[0].job_title, 'VP, Growth & Ops')
+    assert.equal(contacts.data[0].company_name, 'Stratos Data Inc')
+  })
 })

@@ -1,4 +1,4 @@
-import { Download, Plus, Search } from 'lucide-react'
+import { Download, Plus, Search, Upload } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { Contact } from '../../shared/types.ts'
 import { api } from '../api.ts'
@@ -15,12 +15,14 @@ interface ContactsPageProps {
   refreshKey: number
   onOpenRecord: (target: DrawerTarget) => void
   onCreateContact: () => void
+  onImportCsv: () => void
 }
 
 export function ContactsPage({
   refreshKey,
   onOpenRecord,
   onCreateContact,
+  onImportCsv,
 }: ContactsPageProps) {
   const [contacts, setContacts] = useState<Contact[]>([])
   const [search, setSearch] = useState('')
@@ -54,6 +56,15 @@ export function ContactsPage({
           </p>
         </div>
         <div className="page-actions">
+          <button
+            id="btn-import-csv"
+            type="button"
+            className="btn btn-secondary"
+            onClick={onImportCsv}
+          >
+            <Upload size={15} />
+            <span>Import CSV</span>
+          </button>
           <a
             href="/api/contacts/export.csv"
             className="btn btn-secondary"

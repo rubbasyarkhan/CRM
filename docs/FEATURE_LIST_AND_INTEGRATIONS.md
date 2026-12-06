@@ -51,7 +51,7 @@ This document is the master product roadmap for **PulseCRM**, organized feature-
 | C6 | **Products, Line Items & Quotes** | Product catalog, deal line items, PDF/HTML quote generation with e-signature link | Planned |
 | C7 | **Multi-Pipeline & Lead Scoring** | Multiple sales pipelines (New Business, Renewals, Partnerships), rule-based numeric lead scoring | Planned |
 | C8 | **Sales Email Sequences & Templates** | Multi-step automated email outreach cadences with automatic unenrollment on reply | Planned |
-| C9 | **CSV Bulk Import & Deduplication** | Drag-and-drop CSV importer with column mapping, duplicate detection by email/domain, and merge preview | Planned |
+| C9 | **CSV Bulk Import & Deduplication** | Drag-and-drop/paste CSV importer (UTF-8 BOM safe, Apollo/LinkedIn/HubSpot auto-column mapping), email/domain duplicate detection, skip or update enrichment modes | **Built** |
 
 ---
 

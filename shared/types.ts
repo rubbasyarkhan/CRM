@@ -439,3 +439,40 @@ export interface TicketDetail {
   contact: Contact | null
   activities: Activity[]
 }
+
+export type CsvDuplicateMode = 'skip' | 'update'
+
+export interface CsvImportMapping {
+  email: string
+  first_name?: string
+  last_name?: string
+  full_name?: string
+  phone?: string
+  job_title?: string
+  company?: string
+  domain?: string
+  industry?: string
+  lifecycle_stage?: string
+  lead_status?: string
+  source?: string
+}
+
+export interface CsvImportPreview {
+  headers: string[]
+  suggestedMapping: CsvImportMapping
+  totalRows: number
+  validRows: number
+  duplicateEmails: number
+  invalidRows: number
+  sampleRows: Array<Record<string, string>>
+}
+
+export interface CsvImportResult {
+  createdContacts: number
+  updatedContacts: number
+  skippedDuplicates: number
+  createdCompanies: number
+  invalidRows: number
+  errors: Array<{ row: number; reason: string }>
+}
+
