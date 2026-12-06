@@ -589,6 +589,264 @@ export function ensureSecurityAndIntegrationsSeeded(db: DatabaseSync): void {
     ]
     for (const em of seedEmails) insertEmail.run(...em)
   }
+
+  // Seed Embeddable Lead Forms if empty
+  const existingForms = (
+    db.prepare('SELECT COUNT(*) as c FROM lead_forms').get() as { c: number }
+  ).c
+  if (existingForms === 0) {
+    const insertForm = db.prepare(`
+      INSERT INTO lead_forms
+        (name, slug, headline, description, submit_label, redirect_calendly_url, target_lifecycle, create_deal, fields_json, submission_count, is_active, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+    `)
+    const demoFields = JSON.stringify([
+      { key: 'first_name', label: 'First Name', required: true },
+      { key: 'last_name', label: 'Last Name', required: true },
+      { key: 'email', label: 'Work Email', required: true },
+      { key: 'company', label: 'Company Name', required: true },
+      { key: 'job_title', label: 'Job Title', required: false },
+      { key: 'notes', label: 'What are your lead generation goals?', required: false },
+    ])
+    insertForm.run(
+      'Website — Book a Live Demo',
+      'book-live-demo',
+      'See PulseCRM in Action (15-Min Walkthrough)',
+      'Fill out your details to unlock instant Calendly scheduling with a product specialist.',
+      'Continue to Calendly →',
+      'https://calendly.com/pulsecrm-team/30min',
+      'sql',
+      1,
+      demoFields,
+      18,
+      isoHoursAgo(120)
+    )
+    insertForm.run(
+      'Enterprise Custom Pricing Request',
+      'enterprise-pricing',
+      'Get a Tailored Quote for Your Revenue Team',
+      'Tell us your team size and integrations — we will send a custom proposal within 2 hours.',
+      'Request Custom Quote',
+      '',
+      'opportunity',
+      1,
+      demoFields,
+      9,
+      isoHoursAgo(80)
+    )
+    insertForm.run(
+      '2026 B2B Lead-Gen Benchmark Guide',
+      'leadgen-guide',
+      'Download the 2026 B2B Lead Generation Playbook',
+      'Learn how top revenue teams convert inbound MQLs into booked Calendly demos 2.4x faster.',
+      'Send Me the Guide',
+      '',
+      'mql',
+      0,
+      JSON.stringify([
+        { key: 'first_name', label: 'First Name', required: true },
+        { key: 'email', label: 'Work Email', required: true },
+        { key: 'company', label: 'Company Name', required: false },
+      ]),
+      31,
+      isoHoursAgo(60)
+    )
+  }
+
+  // Seed Outbound Sales Sequences if empty
+  const existingSeq = (
+    db.prepare('SELECT COUNT(*) as c FROM sequences').get() as { c: number }
+  ).c
+  if (existingSeq === 0) {
+    const insertSeq = db.prepare(`
+      INSERT INTO sequences
+        (name, description, target_persona, steps_json, is_active, enrolled_count, replied_count, created_at)
+      VALUES (?, ?, ?, ?, 1, ?, ?, ?)
+    `)
+    insertSeq.run(
+      'Inbound MQL → Booked Calendly Demo (3 Steps)',
+      'Automatically nurtures new MQLs with personalized emails + SDR call task; auto-stops the moment they reply or book on Calendly.',
+      'VP Marketing / Growth Leads',
+      JSON.stringify([
+        {
+          step_number: 1,
+          delay_days: 0,
+          channel: 'email',
+          subject: 'Quick question about {{company}}’s lead pipeline',
+          body: 'Hi {{first_name}},\n\nSaw you checked out our RevOps playbook! Most teams at {{company}}’s stage want Calendly bookings and Gmail threads automatically tied to deals.\n\nOpen to a 15-minute walkthrough this week?',
+        },
+        {
+          step_number: 2,
+          delay_days: 2,
+          channel: 'email',
+          subject: 'How Northstar Cloud 2.4x’d booked demos',
+          body: 'Hi {{first_name}},\n\nSharing a quick 2-minute case study on how Northstar unified inbound forms, Calendly, and outbound follow-ups in one workspace.\n\nGrab any slot on my calendar if helpful!',
+        },
+        {
+          step_number: 3,
+          delay_days: 4,
+          channel: 'call',
+          subject: '5-minute qualification call with {{first_name}}',
+          body: 'Call prospect to qualify Q1 lead generation priorities and offer tailored sandbox.',
+        },
+      ]),
+      3,
+      1,
+      isoHoursAgo(96)
+    )
+    insertSeq.run(
+      'Calendly No-Show Instant Reschedule',
+      'Friendly 2-step sequence when a prospect misses a scheduled discovery call.',
+      'Missed Discovery Prospects',
+      JSON.stringify([
+        {
+          step_number: 1,
+          delay_days: 0,
+          channel: 'email',
+          subject: 'Missed you today — want to reschedule our quick chat?',
+          body: 'Hi {{first_name}},\n\nNo worries at all about missing our slot today — I know calendars get crazy! Here is my Calendly link whenever you want to pick a fresh time.',
+        },
+        {
+          step_number: 2,
+          delay_days: 3,
+          channel: 'task',
+          subject: 'Send personalized Loom video to {{first_name}}',
+          body: 'Record a 60-second walkthrough tailored to {{company}}.',
+        },
+      ]),
+      1,
+      0,
+      isoHoursAgo(48)
+    )
+
+    const insertEnroll = db.prepare(`
+      INSERT OR IGNORE INTO sequence_enrollments
+        (sequence_id, contact_id, current_step, total_steps, status, last_executed_at, enrolled_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `)
+    insertEnroll.run(1, 11, 2, 3, 'active', isoHoursAgo(12), isoHoursAgo(36))
+    insertEnroll.run(1, 15, 1, 3, 'active', null, isoHoursAgo(6))
+    insertEnroll.run(1, 3, 2, 3, 'replied_stopped', isoHoursAgo(4), isoHoursAgo(48))
+  }
+
+  // Seed Products & Quotes if empty
+  const existingProducts = (
+    db.prepare('SELECT COUNT(*) as c FROM products').get() as { c: number }
+  ).c
+  if (existingProducts === 0) {
+    const insertProd = db.prepare(`
+      INSERT INTO products (name, sku, category, unit_price, billing_cycle, description, is_active, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, 1, ?)
+    `)
+    insertProd.run(
+      'PulseCRM Growth Suite (Base Platform)',
+      'PCRM-GROWTH-YR',
+      'Software Subscription',
+      24000,
+      'annual',
+      'Includes Contacts, Companies, Deals Kanban, Calendly Sync, Mail Inbox, and Lead Forms.',
+      isoHoursAgo(200)
+    )
+    insertProd.run(
+      'PulseCRM Enterprise Multi-Hub Platform',
+      'PCRM-ENT-YR',
+      'Software Subscription',
+      96000,
+      'annual',
+      'Full Sales, Marketing, Service, Operations Workflows, Scoped API Keys, and Audit Trail.',
+      isoHoursAgo(200)
+    )
+    insertProd.run(
+      'Revenue Seat Pack (10 Additional Users)',
+      'PCRM-SEATS-10',
+      'Add-On Seats',
+      18000,
+      'annual',
+      '10 full-access sales & marketing seats with two-way inbox sync.',
+      isoHoursAgo(200)
+    )
+    insertProd.run(
+      'White-Glove RevOps Onboarding & Data Migration',
+      'PCRM-ONBOARD-PRO',
+      'Professional Services',
+      8500,
+      'one_time',
+      'Dedicated solutions architect, CRM CSV migration, and custom Calendly/webhook setup.',
+      isoHoursAgo(200)
+    )
+  }
+
+  const existingQuotes = (
+    db.prepare('SELECT COUNT(*) as c FROM quotes').get() as { c: number }
+  ).c
+  if (existingQuotes === 0) {
+    const insertQuote = db.prepare(`
+      INSERT INTO quotes
+        (quote_number, title, status, contact_id, company_id, deal_id, items_json, discount_pct, subtotal, total, valid_until, notes, owner_id, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `)
+    insertQuote.run(
+      'Q-2026-001',
+      'Meridian Retail — Enterprise Multi-Hub Rollout',
+      'sent',
+      9,
+      6,
+      1,
+      JSON.stringify([
+        { product_id: 2, name: 'PulseCRM Enterprise Multi-Hub Platform', quantity: 1, unit_price: 96000 },
+        { product_id: 3, name: 'Revenue Seat Pack (10 Additional Users)', quantity: 5, unit_price: 18000 },
+        { product_id: 4, name: 'White-Glove RevOps Onboarding & Data Migration', quantity: 1, unit_price: 8500 },
+      ]),
+      5,
+      194500,
+      184775,
+      daysFromToday(14),
+      'Includes 5% multi-seat enterprise bundle discount and priority Q4 onboarding.',
+      1,
+      isoHoursAgo(24),
+      isoHoursAgo(2)
+    )
+    insertQuote.run(
+      'Q-2026-002',
+      'Kestrel FinTech — Enterprise Expansion Proposal',
+      'sent',
+      3,
+      2,
+      2,
+      JSON.stringify([
+        { product_id: 2, name: 'PulseCRM Enterprise Multi-Hub Platform', quantity: 1, unit_price: 96000 },
+        { product_id: 3, name: 'Revenue Seat Pack (10 Additional Users)', quantity: 2, unit_price: 18000 },
+      ]),
+      6,
+      132000,
+      124080,
+      daysFromToday(21),
+      'Includes SAML SSO & SOC2 compliance package.',
+      2,
+      isoHoursAgo(36),
+      isoHoursAgo(6)
+    )
+    insertQuote.run(
+      'Q-2026-003',
+      'Northstar Cloud — Annual Enterprise License',
+      'accepted',
+      1,
+      1,
+      8,
+      JSON.stringify([
+        { product_id: 2, name: 'PulseCRM Enterprise Multi-Hub Platform', quantity: 1, unit_price: 96000 },
+        { product_id: 3, name: 'Revenue Seat Pack (10 Additional Users)', quantity: 3, unit_price: 18000 },
+      ]),
+      1.33,
+      150000,
+      148000,
+      daysFromToday(30),
+      'Signed and countersigned by Hannah Chen.',
+      1,
+      isoHoursAgo(96),
+      isoHoursAgo(30)
+    )
+  }
 }
 
 export function seedDatabase(db: DatabaseSync, force = false): void {
@@ -603,6 +861,11 @@ export function seedDatabase(db: DatabaseSync, force = false): void {
 
   db.exec('PRAGMA foreign_keys = OFF;')
   db.exec(`
+    DELETE FROM quotes;
+    DELETE FROM products;
+    DELETE FROM sequence_enrollments;
+    DELETE FROM sequences;
+    DELETE FROM lead_forms;
     DELETE FROM emails;
     DELETE FROM meetings;
     DELETE FROM webhook_deliveries;

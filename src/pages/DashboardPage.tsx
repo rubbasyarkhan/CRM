@@ -6,10 +6,13 @@ import {
   CheckCircle2,
   DollarSign,
   LifeBuoy,
+  Sparkles,
   Target,
   TrendingUp,
   Users,
+  X,
 } from 'lucide-react'
+import { useState } from 'react'
 import type { DashboardData } from '../../shared/types.ts'
 import { api } from '../api.ts'
 import type { DrawerTarget } from '../components/RecordDrawer.tsx'
@@ -38,6 +41,8 @@ export function DashboardPage({
   onRefresh,
   onToast,
 }: DashboardPageProps) {
+  const [showQuickStart, setShowQuickStart] = useState(true)
+
   if (!data) {
     return <div className="empty-state">Loading live revenue analytics...</div>
   }
@@ -84,6 +89,82 @@ export function DashboardPage({
           </button>
         </div>
       </div>
+
+      {/* BEGINNER-FRIENDLY 5-STEP QUICK-START GUIDE */}
+      {showQuickStart && (
+        <div
+          className="card"
+          style={{
+            marginBottom: 18,
+            background: 'linear-gradient(90deg, #ffffff 0%, #f5fbfd 100%)',
+          }}
+        >
+          <div
+            style={{
+              padding: '12px 18px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 12,
+              flexWrap: 'wrap',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Sparkles size={16} color="var(--brand)" />
+              <strong style={{ fontSize: 13.5 }}>Quick-Start Workflow:</strong>
+              <span className="sub-text" style={{ marginTop: 0 }}>
+                Jump straight to any stage of your lead-to-revenue engine
+              </span>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => onNavigate('forms')}
+              >
+                1. Lead Forms
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => onNavigate('contacts')}
+              >
+                2. Import & Score Leads
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => onNavigate('sequences')}
+              >
+                3. Outbound Sequences
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => onNavigate('meetings')}
+              >
+                4. Calendly Meetings
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => onNavigate('quotes')}
+              >
+                5. Quotes & Close Deal
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost btn-icon"
+                onClick={() => setShowQuickStart(false)}
+                aria-label="Dismiss quick start"
+                title="Dismiss quick start"
+              >
+                <X size={15} />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* KPI ROW */}
       <section className="kpi-grid" aria-label="Key Performance Indicators">

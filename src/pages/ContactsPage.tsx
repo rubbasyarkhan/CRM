@@ -1,4 +1,4 @@
-import { Download, Plus, Search, Upload } from 'lucide-react'
+import { Download, Flame, Plus, Search, Upload } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { Contact } from '../../shared/types.ts'
 import { api } from '../api.ts'
@@ -18,6 +18,12 @@ interface ContactsPageProps {
   onImportCsv: () => void
 }
 
+function scoreBadge(score: number): { label: string; cls: string } {
+  if (score >= 70) return { label: `Hot · ${score}`, cls: 'badge-coral' }
+  if (score >= 45) return { label: `Warm · ${score}`, cls: 'badge-amber' }
+  return { label: `Cold · ${score}`, cls: 'badge-neutral' }
+}
+
 export function ContactsPage({
   refreshKey,
   onOpenRecord,
@@ -27,13 +33,18 @@ export function ContactsPage({
   const [contacts, setContacts] = useState<Contact[]>([])
   const [search, setSearch] = useState('')
   const [lifecycle, setLifecycle] = useState('all')
+  const [hotOnly, setHotOnly] = useState(false)
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
     let active = true
     ;(async () => {
       try {
-        const rows = await api.getContacts({ search, lifecycle })
+        const rows = await api.getContacts({
+          search,
+          lifecycle,
+          minScore: hotOnly ? 70 : undefined,
+        })
         if (active) setContacts(rows)
       } catch (err) {
         console.error('Failed to load contacts:', err)
@@ -44,15 +55,15 @@ export function ContactsPage({
     return () => {
       active = false
     }
-  }, [search, lifecycle, refreshKey])
+  }, [search, lifecycle, hotOnly, refreshKey])
 
   return (
     <div>
       <div className="page-header">
         <div className="page-title-group">
-          <h1>Contacts</h1>
+          <h1>Contacts & Lead Scoring</h1>
           <p className="page-subtitle">
-            {contacts.length} contact{contacts.length === 1 ? '' : 's'} across your unified CRM directory
+            {contacts.length} contact{contacts.length === 1 ? '' : 's'} with automatic 0–100 engagement lead scores (Meetings, Mail, Deals & Stage)
           </p>
         </div>
         <div className="page-actions">
@@ -112,6 +123,16 @@ export function ContactsPage({
                 </option>
               ))}
             </select>
+
+            <button
+              id="btn-filter-hot-leads"
+              type="button"
+              className={`btn btn-sm ${hotOnly ? 'btn-primary' : 'btn-secondary'}`}
+              onClick={() => setHotOnly((v) => !v)}
+            >
+              <Flame size={14} />
+              <span>Hot Leads (70+)</span>
+            </button>
           </div>
         </div>
 
@@ -121,6 +142,7 @@ export function ContactsPage({
               <tr>
                 <th>Contact</th>
                 <th>Company</th>
+                <th>Lead Score</th>
                 <th>Lifecycle Stage</th>
                 <th>Lead Status</th>
                 <th>Owner</th>
@@ -131,57 +153,63 @@ export function ContactsPage({
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={7} className="empty-state">
+                  <td colSpan={8} className="empty-state">
                     Loading contacts...
                   </td>
                 </tr>
               ) : contacts.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="empty-state">
+                  <td colSpan={8} className="empty-state">
                     No contacts match your current filters.
                   </td>
                 </tr>
               ) : (
-                contacts.map((c) => (
-                  <tr
-                    key={c.id}
-                    onClick={() => onOpenRecord({ type: 'contact', id: c.id })}
-                  >
-                    <td>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                        <div
-                          className="avatar-circle"
-                          style={{ background: c.owner_color || '#0091ae' }}
-                        >
-                          {initials(`${c.first_name} ${c.last_name}`)}
-                        </div>
-                        <div>
-                          <div className="record-link">
-                            {c.first_name} {c.last_name}
+                contacts.map((c) => {
+                  const badge = scoreBadge(c.lead_score ?? 25)
+                  return (
+                    <tr
+                      key={c.id}
+                      onClick={() => onOpenRecord({ type: 'contact', id: c.id })}
+                    >
+                      <td>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                          <div
+                            className="avatar-circle"
+                            style={{ background: c.owner_color || '#0091ae' }}
+                          >
+                            {initials(`${c.first_name} ${c.last_name}`)}
                           </div>
-                          <div className="sub-text">
-                            {c.job_title ? `${c.job_title} · ` : ''}
-                            {c.email}
+                          <div>
+                            <div className="record-link">
+                              {c.first_name} {c.last_name}
+                            </div>
+                            <div className="sub-text">
+                              {c.job_title ? `${c.job_title} · ` : ''}
+                              {c.email}
+                            </div>
                           </div>
                         </div>
-                      </div>
-                    </td>
-                    <td>{c.company_name || <span className="sub-text">—</span>}</td>
-                    <td>
-                      <span className={`badge ${lifecycleBadgeClass(c.lifecycle_stage)}`}>
-                        {lifecycleLabel(c.lifecycle_stage)}
-                      </span>
-                    </td>
-                    <td>
-                      <span className="badge badge-neutral">
-                        {c.lead_status.replace('_', ' ')}
-                      </span>
-                    </td>
-                    <td>{c.owner_name || 'Unassigned'}</td>
-                    <td style={{ color: 'var(--text-secondary)' }}>{c.source}</td>
-                    <td className="sub-text">{formatRelativeTime(c.updated_at)}</td>
-                  </tr>
-                ))
+                      </td>
+                      <td>{c.company_name || <span className="sub-text">—</span>}</td>
+                      <td>
+                        <span className={`badge tabular ${badge.cls}`}>{badge.label}</span>
+                      </td>
+                      <td>
+                        <span className={`badge ${lifecycleBadgeClass(c.lifecycle_stage)}`}>
+                          {lifecycleLabel(c.lifecycle_stage)}
+                        </span>
+                      </td>
+                      <td>
+                        <span className="badge badge-neutral">
+                          {c.lead_status.replace('_', ' ')}
+                        </span>
+                      </td>
+                      <td>{c.owner_name || 'Unassigned'}</td>
+                      <td style={{ color: 'var(--text-secondary)' }}>{c.source}</td>
+                      <td className="sub-text">{formatRelativeTime(c.updated_at)}</td>
+                    </tr>
+                  )
+                })
               )}
             </tbody>
           </table>

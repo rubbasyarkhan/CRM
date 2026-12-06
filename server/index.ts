@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createDatabase } from './db.ts'
+import { createGrowthRouter } from './growthRoutes.ts'
 import { createImportRouter } from './importRoutes.ts'
 import { createSecurityAndIntegrationsRouter } from './integrationsRoutes.ts'
 import { createLeadGenRouter } from './leadGenRoutes.ts'
@@ -36,6 +37,7 @@ export function createApp(dbPath?: string) {
   app.use('/api', createSecurityAndIntegrationsRouter(db))
   app.use('/api', createLeadGenRouter(db))
   app.use('/api', createImportRouter(db))
+  app.use('/api', createGrowthRouter(db))
   app.use('/api', createApiRouter(db))
 
   // Serve built frontend bundle when running in production mode

@@ -241,6 +241,7 @@ export interface Contact {
   owner_name?: string | null
   owner_color?: string | null
   deal_count?: number
+  lead_score?: number
   created_at: string
   updated_at: string
 }
@@ -475,4 +476,108 @@ export interface CsvImportResult {
   invalidRows: number
   errors: Array<{ row: number; reason: string }>
 }
+
+export interface LeadFormField {
+  key: 'first_name' | 'last_name' | 'email' | 'company' | 'phone' | 'job_title' | 'notes'
+  label: string
+  required: boolean
+}
+
+export interface LeadForm {
+  id: number
+  name: string
+  slug: string
+  headline: string
+  description: string
+  submit_label: string
+  redirect_calendly_url: string
+  target_lifecycle: LifecycleStage
+  create_deal: number
+  fields: LeadFormField[]
+  submission_count: number
+  is_active: number
+  created_at: string
+}
+
+export interface SequenceStep {
+  step_number: number
+  delay_days: number
+  channel: 'email' | 'call' | 'task'
+  subject: string
+  body: string
+}
+
+export interface SequenceEnrollment {
+  id: number
+  sequence_id: number
+  sequence_name?: string
+  contact_id: number
+  contact_name?: string
+  contact_email?: string
+  company_name?: string | null
+  current_step: number
+  total_steps: number
+  status: 'active' | 'completed' | 'replied_stopped' | 'paused'
+  last_executed_at: string | null
+  enrolled_at: string
+}
+
+export interface Sequence {
+  id: number
+  name: string
+  description: string
+  target_persona: string
+  steps: SequenceStep[]
+  is_active: number
+  enrolled_count: number
+  replied_count: number
+  created_at: string
+  enrollments?: SequenceEnrollment[]
+}
+
+export interface Product {
+  id: number
+  name: string
+  sku: string
+  category: string
+  unit_price: number
+  billing_cycle: 'monthly' | 'annual' | 'one_time'
+  description: string
+  is_active: number
+  created_at: string
+}
+
+export interface QuoteLineItem {
+  product_id: number | null
+  name: string
+  quantity: number
+  unit_price: number
+}
+
+export type QuoteStatus = 'draft' | 'sent' | 'accepted' | 'declined'
+
+export interface Quote {
+  id: number
+  quote_number: string
+  title: string
+  status: QuoteStatus
+  contact_id: number | null
+  contact_name?: string | null
+  contact_email?: string | null
+  company_id: number | null
+  company_name?: string | null
+  deal_id: number | null
+  deal_title?: string | null
+  items: QuoteLineItem[]
+  discount_pct: number
+  subtotal: number
+  total: number
+  valid_until: string
+  notes: string
+  owner_id: number | null
+  owner_name?: string | null
+  created_at: string
+  updated_at: string
+}
+
 

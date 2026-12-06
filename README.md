@@ -4,11 +4,13 @@ A complete, working HubSpot-inspired Customer Relationship Management (CRM) plat
 
 ## Key Capabilities
 
-- **Executive Revenue Dashboard**: Live KPIs (Open Pipeline, Weighted Forecast, Closed Won Revenue, Win Rate, Contacts/Companies, Open Tickets), Sales Pipeline Funnel, 6-Month Revenue Trend chart, Activity Feed, and Upcoming Tasks.
-- **Contacts & Companies**: Searchable, filterable directories with Lifecycle Stages (`Subscriber` → `Evangelist`), Lead Status, Owner assignment, rolled-up account pipeline values, **3-step Bulk CSV Lead Importer with auto-column mapping & email/company deduplication**, CSV exports, and **HubSpot-style 3-column Record Drawers** (About Properties | Activity Timeline | Associations including Meetings & Emails).
-- **Meetings & Calendly Sync**: Live Calendly webhook (`POST /api/webhooks/calendly`) + Calendly API pull sync that automatically populates Companies, Contacts (`SQL`), Deals (`Appointment Scheduled`), Meetings, and Timelines, plus meeting status tracking (`Scheduled`, `Completed`, `No-Show`, `Canceled`).
-- **Mail Inbox & Two-Way Sync**: Unified CRM Mail Inbox (`All`, `Inbox`, `Sent`) with inbound email webhook (`POST /api/webhooks/mail/inbound`), quick replies, compose modal, optional live Resend delivery, and automatic linking to client profiles.
-- **Deals Pipeline (Kanban + List)**: Drag-and-drop deal cards across 7 probability-weighted pipeline stages with instant column sums, weighted forecasts, automatic stage-change timeline logging, and auto-triggered workflows.
+- **Executive Revenue Dashboard**: 5-Step Guided Quick-Start Bar, live KPIs (Open Pipeline, Weighted Forecast, Closed Won Revenue, Win Rate, Clients/Companies, Meetings & Unread Mail), Upcoming Calendly Meetings strip, Sales Pipeline Funnel, 6-Month Revenue Trend chart, Activity Feed, and Upcoming Tasks.
+- **Contacts, Lead Scoring & Bulk CSV Import**: Automatic `0–100` engagement Lead Scores (`Hot`, `Warm`, `Cold`) with 1-click **Hot Leads (70+)** filter, **3-step Bulk CSV Lead Importer** with auto-column mapping & email/company deduplication, CSV exports, and **HubSpot-style 3-column Record Drawers**.
+- **No-Code Lead Capture Forms**: Build website forms with live interactive preview, 1-click HTML embed snippet, automatic Contact + Company + Deal creation, and instant Calendly redirect.
+- **Outbound Sales Sequences**: Personalized multi-step email & call cadences (`{{first_name}}`, `{{company}}`) that **automatically pause** the moment a lead replies via email or books a Calendly meeting.
+- **Meetings & Calendly Sync**: Live Calendly webhook (`POST /api/webhooks/calendly`) + Calendly API pull sync that automatically populates Companies, Contacts (`SQL`), Deals (`Appointment Scheduled`), Meetings, and Timelines.
+- **Mail Inbox & Two-Way Sync**: Unified CRM Mail Inbox (`All`, `Inbox`, `Sent`) with inbound email webhook (`POST /api/webhooks/mail/inbound`), quick replies, compose modal, and automatic client profile linking.
+- **Deals Pipeline (Kanban + List) & Quotes/Products (CPQ)**: 7-stage drag-and-drop Kanban pipeline, Product pricing catalog, multi-item Client Proposals with bundle discounts, and 1-click **Accept & Win Deal** (automatically marks the linked Deal `Closed Won`).
 - **Service Hub (Support Tickets)**: Drag-and-drop support ticket board (`New`, `Waiting on Us`, `Waiting on Contact`, `Closed`), priority badges (`Low`–`Urgent`), and account/contact linking.
 - **Tasks Queue**: Smart tabs (`All`, `Open`, `Due Today`, `Overdue`, `Completed`) with one-click completion and linked record jumps.
 - **Marketing Hub (Email Campaigns)**: Segment contacts by lifecycle stage, launch campaigns with live delivery & engagement metrics, and automatically log campaign touches onto contact timelines.

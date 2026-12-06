@@ -14,10 +14,13 @@ import { CompaniesPage } from './pages/CompaniesPage.tsx'
 import { ContactsPage } from './pages/ContactsPage.tsx'
 import { DashboardPage } from './pages/DashboardPage.tsx'
 import { DealsPage } from './pages/DealsPage.tsx'
+import { FormsPage } from './pages/FormsPage.tsx'
 import { IntegrationsPage } from './pages/IntegrationsPage.tsx'
 import { MailPage } from './pages/MailPage.tsx'
 import { MarketingPage } from './pages/MarketingPage.tsx'
 import { MeetingsPage } from './pages/MeetingsPage.tsx'
+import { QuotesPage } from './pages/QuotesPage.tsx'
+import { SequencesPage } from './pages/SequencesPage.tsx'
 import { SettingsPage } from './pages/SettingsPage.tsx'
 import { TasksPage } from './pages/TasksPage.tsx'
 import { TicketsPage } from './pages/TicketsPage.tsx'
@@ -161,6 +164,21 @@ export function App() {
             />
           )}
 
+          {route === 'forms' && (
+            <FormsPage
+              refreshKey={refreshKey}
+              onChanged={(msg) => triggerDataRefresh(msg || undefined)}
+            />
+          )}
+
+          {route === 'sequences' && (
+            <SequencesPage
+              refreshKey={refreshKey}
+              onOpenRecord={setDrawerTarget}
+              onChanged={(msg) => triggerDataRefresh(msg || undefined)}
+            />
+          )}
+
           {route === 'meetings' && (
             <MeetingsPage
               authState={authState}
@@ -188,6 +206,14 @@ export function App() {
               onOpenRecord={setDrawerTarget}
               onCreateDeal={() => openCreate('deal')}
               onChanged={(msg) => triggerDataRefresh(msg)}
+            />
+          )}
+
+          {route === 'quotes' && (
+            <QuotesPage
+              refreshKey={refreshKey}
+              onOpenRecord={setDrawerTarget}
+              onChanged={(msg) => triggerDataRefresh(msg || undefined)}
             />
           )}
 

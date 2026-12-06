@@ -302,7 +302,7 @@ export function enforceAuthIfEnabled(db: DatabaseSync) {
       '/webhooks/calendly',
       '/webhooks/mail/inbound',
     ]
-    if (publicPaths.some((p) => req.path === p)) {
+    if (publicPaths.some((p) => req.path === p) || req.path.startsWith('/forms/public/')) {
       next()
       return
     }

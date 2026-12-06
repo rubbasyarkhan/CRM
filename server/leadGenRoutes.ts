@@ -2,6 +2,7 @@ import crypto from 'node:crypto'
 import express from 'express'
 import type { DatabaseSync } from 'node:sqlite'
 import type { EmailMessage, LifecycleStage, Meeting, Owner } from '../shared/types.ts'
+import { autoStopContactSequences } from './growthRoutes.ts'
 import { dispatchOutboundWebhooks } from './integrationsRoutes.ts'
 import {
   type AuthedRequest,
@@ -386,6 +387,9 @@ function ingestCalendlyEvent(
   db.prepare(
     `UPDATE integrations SET status = 'connected', sync_count = sync_count + 1, last_synced_at = ?, updated_at = ? WHERE slug = 'calendly'`
   ).run(now, now)
+
+  // Smart Sequence Stop: automatically pause any active sequence since the lead booked a meeting
+  autoStopContactSequences(db, contactId, 'they booked a Calendly meeting')
 
   dispatchOutboundWebhooks(
     db,
@@ -1146,6 +1150,8 @@ export function createLeadGenRouter(db: DatabaseSync): express.Router {
     db.prepare(
       `UPDATE integrations SET sync_count = sync_count + 1, last_synced_at = ?, updated_at = ? WHERE slug = 'gmail'`
     ).run(now, now)
+
+    autoStopContactSequences(db, upserted.contactId, 'they replied via email')
 
     logAudit(db, {
       actorName: `Mail Sync (${provider})`,

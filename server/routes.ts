@@ -528,6 +528,7 @@ export function createApiRouter(db: DatabaseSync): express.Router {
     const search = String(req.query.search ?? '').trim()
     const lifecycle = String(req.query.lifecycle ?? '').trim()
     const ownerId = req.query.ownerId ? Number(req.query.ownerId) : null
+    const minScore = req.query.minScore ? Number(req.query.minScore) : 0
 
     const clauses: string[] = []
     const params: Array<string | number> = []
@@ -555,23 +556,57 @@ export function createApiRouter(db: DatabaseSync): express.Router {
                 co.name as company_name,
                 o.name as owner_name,
                 o.avatar_color as owner_color,
-                (SELECT COUNT(*) FROM deals d WHERE d.contact_id = c.id) as deal_count
+                (SELECT COUNT(*) FROM deals d WHERE d.contact_id = c.id) as deal_count,
+                MIN(100,
+                  (CASE c.lifecycle_stage
+                    WHEN 'evangelist' THEN 85
+                    WHEN 'customer' THEN 80
+                    WHEN 'opportunity' THEN 68
+                    WHEN 'sql' THEN 56
+                    WHEN 'mql' THEN 42
+                    WHEN 'lead' THEN 25
+                    ELSE 12
+                  END)
+                  + (CASE WHEN EXISTS (SELECT 1 FROM meetings m WHERE m.contact_id = c.id AND m.status IN ('scheduled','completed')) THEN 16 ELSE 0 END)
+                  + (CASE WHEN EXISTS (SELECT 1 FROM emails e WHERE e.contact_id = c.id AND e.direction = 'inbound') THEN 10 ELSE 0 END)
+                  + (CASE WHEN EXISTS (SELECT 1 FROM deals d WHERE d.contact_id = c.id AND d.stage != 'closed_lost') THEN 12 ELSE 0 END)
+                  + (CASE WHEN c.company_id IS NOT NULL THEN 5 ELSE 0 END)
+                ) as lead_score
          FROM contacts c
          LEFT JOIN companies co ON co.id = c.company_id
          LEFT JOIN owners o ON o.id = c.owner_id
          ${where}
          ORDER BY c.updated_at DESC`
       )
-      .all(...params)
+      .all(...params) as unknown as Contact[]
 
-    res.json(rows)
+    const filtered = minScore > 0 ? rows.filter((r) => (r.lead_score ?? 0) >= minScore) : rows
+    res.json(filtered)
   })
 
   router.get('/contacts/:id', (req, res) => {
     const id = Number(req.params.id)
     const record = db
       .prepare(
-        `SELECT c.*, co.name as company_name, o.name as owner_name, o.avatar_color as owner_color
+        `SELECT c.*,
+                co.name as company_name,
+                o.name as owner_name,
+                o.avatar_color as owner_color,
+                MIN(100,
+                  (CASE c.lifecycle_stage
+                    WHEN 'evangelist' THEN 85
+                    WHEN 'customer' THEN 80
+                    WHEN 'opportunity' THEN 68
+                    WHEN 'sql' THEN 56
+                    WHEN 'mql' THEN 42
+                    WHEN 'lead' THEN 25
+                    ELSE 12
+                  END)
+                  + (CASE WHEN EXISTS (SELECT 1 FROM meetings m WHERE m.contact_id = c.id AND m.status IN ('scheduled','completed')) THEN 16 ELSE 0 END)
+                  + (CASE WHEN EXISTS (SELECT 1 FROM emails e WHERE e.contact_id = c.id AND e.direction = 'inbound') THEN 10 ELSE 0 END)
+                  + (CASE WHEN EXISTS (SELECT 1 FROM deals d WHERE d.contact_id = c.id AND d.stage != 'closed_lost') THEN 12 ELSE 0 END)
+                  + (CASE WHEN c.company_id IS NOT NULL THEN 5 ELSE 0 END)
+                ) as lead_score
          FROM contacts c
          LEFT JOIN companies co ON co.id = c.company_id
          LEFT JOIN owners o ON o.id = c.owner_id

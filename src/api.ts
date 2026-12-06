@@ -17,11 +17,19 @@ import type {
   DealDetail,
   EmailMessage,
   IntegrationApp,
+  LeadForm,
+  LeadFormField,
   Meeting,
   OutboundWebhook,
   Owner,
   PipelineStage,
+  Product,
+  Quote,
+  QuoteLineItem,
   SearchResults,
+  Sequence,
+  SequenceEnrollment,
+  SequenceStep,
   Task,
   Ticket,
   TicketDetail,
@@ -172,10 +180,11 @@ export const api = {
     }),
 
   // Contacts
-  getContacts: (params?: { search?: string; lifecycle?: string }) => {
+  getContacts: (params?: { search?: string; lifecycle?: string; minScore?: number }) => {
     const qs = new URLSearchParams()
     if (params?.search) qs.set('search', params.search)
     if (params?.lifecycle && params.lifecycle !== 'all') qs.set('lifecycle', params.lifecycle)
+    if (params?.minScore) qs.set('minScore', String(params.minScore))
     const suffix = qs.toString() ? `?${qs.toString()}` : ''
     return request<Contact[]>(`/api/contacts${suffix}`)
   },
@@ -363,6 +372,78 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(data ?? {}),
     }),
+
+  // Lead Capture Forms
+  getForms: () => request<LeadForm[]>('/api/forms'),
+  createForm: (data: {
+    name: string
+    headline: string
+    description?: string
+    submit_label?: string
+    redirect_calendly_url?: string
+    target_lifecycle?: string
+    create_deal?: number
+    fields?: LeadFormField[]
+  }) => request<LeadForm>('/api/forms', { method: 'POST', body: JSON.stringify(data) }),
+  deleteForm: (id: number) =>
+    request<{ deleted: boolean; id: number }>(`/api/forms/${id}`, { method: 'DELETE' }),
+  submitPublicForm: (slug: string, payload: Record<string, string>) =>
+    request<{
+      submitted: boolean
+      contactId: number
+      dealId: number | null
+      redirectUrl: string | null
+    }>(`/api/forms/public/${encodeURIComponent(slug)}/submit`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  // Outbound Sales Sequences
+  getSequences: () => request<Sequence[]>('/api/sequences'),
+  createSequence: (data: {
+    name: string
+    description?: string
+    target_persona?: string
+    steps?: SequenceStep[]
+  }) => request<Sequence>('/api/sequences', { method: 'POST', body: JSON.stringify(data) }),
+  enrollInSequence: (sequenceId: number, contactId: number) =>
+    request<SequenceEnrollment>(`/api/sequences/${sequenceId}/enroll`, {
+      method: 'POST',
+      body: JSON.stringify({ contact_id: contactId }),
+    }),
+  advanceSequenceEnrollment: (enrollmentId: number) =>
+    request<{ executedStep: number; channel: string; subject: string; status: string }>(
+      `/api/sequences/enrollments/${enrollmentId}/advance`,
+      { method: 'POST' }
+    ),
+  deleteSequence: (id: number) =>
+    request<{ deleted: boolean; id: number }>(`/api/sequences/${id}`, { method: 'DELETE' }),
+
+  // Products & Client Quotes (CPQ)
+  getProducts: () => request<Product[]>('/api/products'),
+  createProduct: (data: Partial<Product>) =>
+    request<Product>('/api/products', { method: 'POST', body: JSON.stringify(data) }),
+  deleteProduct: (id: number) =>
+    request<{ deleted: boolean; id: number }>(`/api/products/${id}`, { method: 'DELETE' }),
+  getQuotes: () => request<Quote[]>('/api/quotes'),
+  createQuote: (data: {
+    title: string
+    contact_id?: number | null
+    company_id?: number | null
+    deal_id?: number | null
+    items: QuoteLineItem[]
+    discount_pct?: number
+    valid_until?: string
+    notes?: string
+    status?: Quote['status']
+  }) => request<Quote>('/api/quotes', { method: 'POST', body: JSON.stringify(data) }),
+  updateQuoteStatus: (id: number, status: Quote['status']) =>
+    request<Quote>(`/api/quotes/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status }),
+    }),
+  deleteQuote: (id: number) =>
+    request<{ deleted: boolean; id: number }>(`/api/quotes/${id}`, { method: 'DELETE' }),
 
   // Admin
   resetDemoData: () =>

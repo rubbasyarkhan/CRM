@@ -4,12 +4,15 @@ import {
   CheckSquare,
   ChevronLeft,
   ChevronRight,
+  FileInput,
+  FileText,
   Inbox,
   Kanban,
   LayoutDashboard,
   LifeBuoy,
   Mail,
   Plug,
+  Repeat,
   Settings,
   Sparkles,
   Users,
@@ -20,9 +23,12 @@ export type NavRoute =
   | 'dashboard'
   | 'contacts'
   | 'companies'
-  | 'deals'
+  | 'forms'
+  | 'sequences'
   | 'meetings'
   | 'mail'
+  | 'deals'
+  | 'quotes'
   | 'tickets'
   | 'tasks'
   | 'marketing'
@@ -92,13 +98,13 @@ export function Sidebar({
         </div>
 
         <div>
-          {!collapsed && <div className="nav-section-label">CRM & Lead Gen</div>}
+          {!collapsed && <div className="nav-section-label">Lead Gen & Outreach</div>}
           <div className="nav-list">
             <button
               id="nav-contacts"
               className={`nav-item ${activeRoute === 'contacts' ? 'active' : ''}`}
               onClick={() => onNavigate('contacts')}
-              title="Contacts & Clients"
+              title="Contacts & Lead Scores"
             >
               <Users size={18} />
               {!collapsed && <span>Contacts</span>}
@@ -111,6 +117,24 @@ export function Sidebar({
             >
               <Building2 size={18} />
               {!collapsed && <span>Companies</span>}
+            </button>
+            <button
+              id="nav-forms"
+              className={`nav-item ${activeRoute === 'forms' ? 'active' : ''}`}
+              onClick={() => onNavigate('forms')}
+              title="Lead Capture Forms"
+            >
+              <FileInput size={18} />
+              {!collapsed && <span>Lead Forms</span>}
+            </button>
+            <button
+              id="nav-sequences"
+              className={`nav-item ${activeRoute === 'sequences' ? 'active' : ''}`}
+              onClick={() => onNavigate('sequences')}
+              title="Sales Sequences"
+            >
+              <Repeat size={18} />
+              {!collapsed && <span>Sequences</span>}
             </button>
             <button
               id="nav-meetings"
@@ -149,6 +173,12 @@ export function Sidebar({
                 </>
               )}
             </button>
+          </div>
+        </div>
+
+        <div>
+          {!collapsed && <div className="nav-section-label">Revenue & Service</div>}
+          <div className="nav-list">
             <button
               id="nav-deals"
               className={`nav-item ${activeRoute === 'deals' ? 'active' : ''}`}
@@ -162,6 +192,15 @@ export function Sidebar({
                   {badges?.openDeals ? <span className="nav-badge">{badges.openDeals}</span> : null}
                 </>
               )}
+            </button>
+            <button
+              id="nav-quotes"
+              className={`nav-item ${activeRoute === 'quotes' ? 'active' : ''}`}
+              onClick={() => onNavigate('quotes')}
+              title="Quotes & Products"
+            >
+              <FileText size={18} />
+              {!collapsed && <span>Quotes</span>}
             </button>
             <button
               id="nav-tickets"

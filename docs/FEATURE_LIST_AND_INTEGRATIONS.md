@@ -48,9 +48,9 @@ This document is the master product roadmap for **PulseCRM**, organized feature-
 | C3 | **Deals Kanban & List Pipeline** | Drag-and-drop 7-stage pipeline, stage probabilities, weighted forecast, automatic stage-change timeline logging & workflow triggers | **Built** |
 | C4 | **Unified Activity Timeline** | Log Notes, Emails, Calls, Meetings + automatic system audit entries across Contacts, Companies, Deals, Tickets | **Built** |
 | C5 | **Tasks Queue** | Smart tabs (`All`, `Open`, `Due Today`, `Overdue`, `Completed`), linked CRM records, one-click completion | **Built** |
-| C6 | **Products, Line Items & Quotes** | Product catalog, deal line items, PDF/HTML quote generation with e-signature link | Planned |
-| C7 | **Multi-Pipeline & Lead Scoring** | Multiple sales pipelines (New Business, Renewals, Partnerships), rule-based numeric lead scoring | Planned |
-| C8 | **Sales Email Sequences & Templates** | Multi-step automated email outreach cadences with automatic unenrollment on reply | Planned |
+| C6 | **Products, Line Items & Quotes** | Product catalog, multi-item proposals with bundle discounts, proposal preview modal, and 1-click **Accept & Win Deal** | **Built** |
+| C7 | **Automatic Engagement Lead Scoring** | Live `0–100` engagement lead score (Meetings, Inbound Mail, Deals, Lifecycle Stage) + 1-click **Hot Leads (70+)** segment | **Built** |
+| C8 | **Sales Email Sequences & Templates** | Multi-step personalized cadences (`{{first_name}}`, `{{company}}`) with **Smart Auto-Stop** on email reply or Calendly booking | **Built** |
 | C9 | **CSV Bulk Import & Deduplication** | Drag-and-drop/paste CSV importer (UTF-8 BOM safe, Apollo/LinkedIn/HubSpot auto-column mapping), email/domain duplicate detection, skip or update enrichment modes | **Built** |
 
 ---
@@ -60,8 +60,8 @@ This document is the master product roadmap for **PulseCRM**, organized feature-
 | # | Feature | Capabilities | Status |
 | :--- | :--- | :--- | :--- |
 | M1 | **Segmented Email Campaigns** | Lifecycle-segmented broadcasts, live send execution, open/click/reply metrics, timeline activity logging | **Built** |
-| M2 | **Embeddable Lead Forms Builder** | Visual web form builder generating embeddable HTML/JS snippets wired directly to `/api/webhooks/inbound/lead` | Planned |
-| M3 | **Dynamic Lists & Smart Segments** | Multi-condition contact/company filter rules (`industry = FinTech AND revenue > 10M`) | Planned |
+| M2 | **Embeddable Lead Forms Builder** | No-code form builder with live interactive preview, 1-click HTML embed snippet, auto-deal creation, and Calendly redirect | **Built** |
+| M3 | **Hot-Lead & Lifecycle Segments** | Instant filtering by Lifecycle Stage, Industry, Priority, and `Hot Leads (70+)` score | **Built** |
 
 ---
 

@@ -108,6 +108,12 @@ erDiagram
 8. `activities` — Chronological timeline entries (`id`, `type`, `subject`, `body`, `contact_id`, `company_id`, `deal_id`, `ticket_id`, `owner_id`, `created_at`).
 9. `campaigns` — Marketing email campaigns (`id`, `name`, `subject`, `body`, `segment`, `status`, `sent_count`, `open_count`, `click_count`, `reply_count`, `sent_at`, `created_at`).
 10. `workflows` & `workflow_runs` — Automation rules and execution audit history (`trigger_type`, `trigger_value`, `action_type`, `action_config`, `is_active`, `run_count`, `last_run_at`).
+11. `sessions`, `api_keys`, `audit_logs`, `workspace_settings` — `scrypt` authentication sessions, SHA-256 scoped API keys (`pk_live_...`), security settings, and immutable audit logs.
+12. `integrations`, `webhooks`, `webhook_deliveries` — 16 HubSpot ecosystem connectors (masked credentials) and HMAC-SHA256 signed outbound webhooks.
+13. `meetings` & `emails` — Calendly scheduled/completed meetings and two-way CRM inbox/sent client email threads linked to Contacts, Companies, and Deals.
+14. `lead_forms` — No-code embeddable lead capture forms with auto-deal creation and Calendly redirect URLs.
+15. `sequences` & `sequence_enrollments` — Multi-step personalized outbound cadences with smart auto-stop on reply or Calendly booking.
+16. `products` & `quotes` — Product pricing catalog and multi-item client proposals that automatically close linked Deals Won when accepted.
 
 ---
 
@@ -115,25 +121,31 @@ erDiagram
 
 Base URL: `/api` (proxied automatically by Vite in development from `:5173` → `:4000`).
 
-### Health & Global
+### Health, Auth & Security
 - `GET /api/health` — Database connectivity & record counts.
-- `GET /api/dashboard` — KPIs, pipeline stage breakdown, weighted forecast, monthly revenue series, recent activities, upcoming tasks.
+- `GET /api/auth/me`, `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/demo-login`, `POST /api/auth/logout` — `scrypt` authentication & `HttpOnly` session lifecycle.
+- `PATCH /api/security/settings`, `GET /api/security/api-keys`, `POST /api/security/api-keys`, `DELETE /api/security/api-keys/:id`, `GET /api/security/audit-logs` — Strict auth enforcement, scoped API keys, and audit logs.
+- `GET /api/dashboard` — KPIs, pipeline funnel, weighted forecast, monthly revenue series, upcoming Calendly meetings, recent activities, upcoming tasks.
 - `GET /api/search?q=<query>` — Unified cross-object search across contacts, companies, deals, tickets, and tasks.
-- `GET /api/owners` — List workspace team members.
+- `GET /api/owners` — List workspace team members (excluding password hashes).
 - `GET /api/pipeline-stages` & `PATCH /api/pipeline-stages/:id` — Read and update deal stage names and win probabilities.
 - `POST /api/admin/reset-demo` — Wipe and re-seed realistic demo workspace.
 
-### CRM Objects
-- **Contacts**: `GET /api/contacts`, `GET /api/contacts/:id` (hydrated with company, deals, tickets, tasks, activities), `POST /api/contacts`, `PATCH /api/contacts/:id`, `DELETE /api/contacts/:id`, `GET /api/contacts/export.csv`
+### CRM, Lead Gen & Revenue Objects
+- **Contacts & Bulk Import**: `GET /api/contacts` (supports `search`, `lifecycle`, `minScore` with live `0–100` `lead_score`), `GET /api/contacts/:id`, `POST /api/contacts`, `PATCH /api/contacts/:id`, `DELETE /api/contacts/:id`, `POST /api/contacts/import/preview`, `POST /api/contacts/import/commit`, `GET /api/contacts/export.csv`
 - **Companies**: `GET /api/companies`, `GET /api/companies/:id`, `POST /api/companies`, `PATCH /api/companies/:id`, `DELETE /api/companies/:id`, `GET /api/companies/export.csv`
-- **Deals**: `GET /api/deals`, `GET /api/deals/:id`, `POST /api/deals`, `PATCH /api/deals/:id` (automatically logs stage transitions & fires matching deal workflows), `DELETE /api/deals/:id`, `GET /api/deals/export.csv`
-- **Tickets**: `GET /api/tickets`, `GET /api/tickets/:id`, `POST /api/tickets`, `PATCH /api/tickets/:id`, `DELETE /api/tickets/:id`
-- **Tasks**: `GET /api/tasks`, `POST /api/tasks`, `PATCH /api/tasks/:id`, `DELETE /api/tasks/:id`
-- **Activities**: `GET /api/activities`, `POST /api/activities`, `DELETE /api/activities/:id`
+- **Lead Forms**: `GET /api/forms`, `POST /api/forms`, `DELETE /api/forms/:id`, `GET /api/forms/public/:slug`, `POST /api/forms/public/:slug/submit`
+- **Outbound Sequences**: `GET /api/sequences`, `POST /api/sequences`, `POST /api/sequences/:id/enroll`, `POST /api/sequences/enrollments/:enrollmentId/advance`, `DELETE /api/sequences/:id`
+- **Meetings & Calendly**: `GET /api/meetings`, `POST /api/meetings`, `PATCH /api/meetings/:id`, `DELETE /api/meetings/:id`, `POST /api/webhooks/calendly`, `POST /api/calendly/sync`, `POST /api/calendly/simulate-booking`
+- **Mail Inbox**: `GET /api/emails`, `POST /api/emails/send`, `PATCH /api/emails/:id`, `DELETE /api/emails/:id`, `POST /api/webhooks/mail/inbound`, `POST /api/emails/simulate-inbound`
+- **Deals**: `GET /api/deals`, `GET /api/deals/:id`, `POST /api/deals`, `PATCH /api/deals/:id`, `DELETE /api/deals/:id`, `GET /api/deals/export.csv`
+- **Products & Quotes (CPQ)**: `GET /api/products`, `POST /api/products`, `DELETE /api/products/:id`, `GET /api/quotes`, `POST /api/quotes`, `PATCH /api/quotes/:id` (auto-closes linked Deal Won on `accepted`), `DELETE /api/quotes/:id`
+- **Tickets, Tasks & Activities**: `GET/POST/PATCH/DELETE /api/tickets`, `/api/tasks`, `/api/activities`
 
-### Marketing & Automation
-- **Campaigns**: `GET /api/campaigns`, `POST /api/campaigns`, `POST /api/campaigns/:id/send` (targets matching contacts by lifecycle segment, computes engagement stats, logs timeline email activities), `DELETE /api/campaigns/:id`
-- **Workflows**: `GET /api/workflows`, `POST /api/workflows`, `PATCH /api/workflows/:id`, `POST /api/workflows/:id/run` (evaluates matching CRM records and executes configured actions), `DELETE /api/workflows/:id`
+### Marketing, Automation & Integrations
+- **Campaigns**: `GET /api/campaigns`, `POST /api/campaigns`, `POST /api/campaigns/:id/send`, `DELETE /api/campaigns/:id`
+- **Workflows**: `GET /api/workflows`, `POST /api/workflows`, `PATCH /api/workflows/:id`, `POST /api/workflows/:id/run`, `DELETE /api/workflows/:id`
+- **Integrations & Webhooks**: `GET /api/integrations`, `POST /api/integrations/:slug/connect`, `POST /api/integrations/:slug/sync`, `POST /api/integrations/:slug/disconnect`, `GET/POST/PATCH/DELETE /api/webhooks`, `POST /api/webhooks/:id/test`, `POST /api/webhooks/inbound/lead`
 
 ---
 

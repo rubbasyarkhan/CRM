@@ -583,4 +583,142 @@ describe('PulseCRM API End-to-End Integration Tests', () => {
     assert.equal(contacts.data[0].job_title, 'VP, Growth & Ops')
     assert.equal(contacts.data[0].company_name, 'Stratos Data Inc')
   })
+
+  it('computes live 0-100 Lead Scores and captures leads via Public Embeddable Forms with Deal & Calendly redirect', async () => {
+    const hotContacts = await apiJson<Array<{ id: number; lead_score: number }>>(
+      '/api/contacts?minScore=70'
+    )
+    assert.equal(hotContacts.status, 200)
+    assert.ok(hotContacts.data.length >= 4)
+    assert.ok(hotContacts.data.every((c) => c.lead_score >= 70))
+
+    const forms = await apiJson<Array<{ slug: string; submission_count: number }>>('/api/forms')
+    assert.equal(forms.status, 200)
+    assert.ok(forms.data.length >= 3)
+
+    const demoForm = forms.data.find((f) => f.slug === 'book-live-demo') ?? forms.data[0]
+    const submitted = await apiJson<{
+      submitted: boolean
+      contactId: number
+      dealId: number | null
+      redirectUrl: string | null
+    }>(`/api/forms/public/${demoForm.slug}/submit`, {
+      method: 'POST',
+      body: JSON.stringify({
+        first_name: 'Nora',
+        last_name: 'Vance',
+        email: 'nora.vance@zenithcloud.io',
+        company: 'Zenith Cloud Corp',
+        notes: 'Need demo for 25 reps',
+      }),
+    })
+    assert.equal(submitted.status, 201)
+    assert.equal(submitted.data.submitted, true)
+    assert.ok(submitted.data.contactId > 0)
+    assert.ok(submitted.data.dealId !== null)
+    assert.ok(submitted.data.redirectUrl?.includes('calendly.com'))
+  })
+
+  it('enrolls leads in Outbound Sequences, personalizes merge tags, and auto-stops on inbound email reply', async () => {
+    const contactRes = await apiJson<{ id: number; email: string }>('/api/contacts', {
+      method: 'POST',
+      body: JSON.stringify({
+        first_name: 'Tariq',
+        last_name: 'Mansoor',
+        email: 'tariq@hyperionlabs.ai',
+        company_id: 1,
+        lifecycle_stage: 'mql',
+      }),
+    })
+    assert.equal(contactRes.status, 201)
+
+    const enrolled = await apiJson<{ id: number; current_step: number; status: string }>(
+      '/api/sequences/1/enroll',
+      {
+        method: 'POST',
+        body: JSON.stringify({ contact_id: contactRes.data.id }),
+      }
+    )
+    assert.equal(enrolled.status, 201)
+    assert.equal(enrolled.data.status, 'active')
+
+    // Execute Step 1 -> sends personalized email using {{first_name}} and {{company}}
+    const step1 = await apiJson<{ executedStep: number; channel: string; subject: string }>(
+      `/api/sequences/enrollments/${enrolled.data.id}/advance`,
+      { method: 'POST' }
+    )
+    assert.equal(step1.status, 200)
+    assert.equal(step1.data.executedStep, 1)
+    assert.ok(step1.data.subject.includes('Northstar'))
+
+    // Lead replies via inbound mail webhook -> sequence auto-stops!
+    const authMe = await apiJson<{ inboundWebhookToken: string }>('/api/auth/me')
+    await apiJson('/api/webhooks/mail/inbound', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Webhook-Token': authMe.data.inboundWebhookToken,
+      },
+      body: JSON.stringify({
+        from_name: 'Tariq Mansoor',
+        from_email: 'tariq@hyperionlabs.ai',
+        subject: 'Re: Quick question',
+        body: 'Sounds great, let us talk Tuesday!',
+      }),
+    })
+
+    const seqs = await apiJson<
+      Array<{ id: number; enrollments: Array<{ id: number; status: string }> }>
+    >('/api/sequences')
+    const seq1 = seqs.data.find((s) => s.id === 1)!
+    const updatedEnroll = seq1.enrollments.find((e) => e.id === enrolled.data.id)!
+    assert.equal(updatedEnroll.status, 'replied_stopped')
+  })
+
+  it('creates Client Quotes from Products and auto-closes linked Deal Won when Quote is accepted', async () => {
+    const deal = await apiJson<{ id: number; stage: string }>('/api/deals', {
+      method: 'POST',
+      body: JSON.stringify({
+        title: 'Solstice Annual Growth Deal',
+        amount: 24000,
+        stage: 'contract_sent',
+        company_id: 5,
+        contact_id: 8,
+      }),
+    })
+    assert.equal(deal.status, 201)
+
+    const quote = await apiJson<{ id: number; quote_number: string; total: number; status: string }>(
+      '/api/quotes',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          title: 'Solstice Growth Suite Proposal',
+          deal_id: deal.data.id,
+          contact_id: 8,
+          company_id: 5,
+          discount_pct: 10,
+          items: [
+            { product_id: 1, name: 'PulseCRM Growth Suite', quantity: 2, unit_price: 24000 },
+          ],
+        }),
+      }
+    )
+    assert.equal(quote.status, 201)
+    assert.equal(quote.data.total, 43200)
+
+    const accepted = await apiJson<{ status: string }>(`/api/quotes/${quote.data.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status: 'accepted' }),
+    })
+    assert.equal(accepted.status, 200)
+    assert.equal(accepted.data.status, 'accepted')
+
+    // Linked deal should now automatically be closed_won at $43,200!
+    const updatedDeal = await apiJson<{ record: { stage: string; amount: number } }>(
+      `/api/deals/${deal.data.id}`
+    )
+    assert.equal(updatedDeal.data.record.stage, 'closed_won')
+    assert.equal(updatedDeal.data.record.amount, 43200)
+  })
 })

@@ -283,6 +283,77 @@ export function createDatabase(dbPath?: string): DatabaseSync {
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
+    CREATE TABLE IF NOT EXISTS lead_forms (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      slug TEXT NOT NULL UNIQUE,
+      headline TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      submit_label TEXT NOT NULL DEFAULT 'Book My Demo',
+      redirect_calendly_url TEXT NOT NULL DEFAULT '',
+      target_lifecycle TEXT NOT NULL DEFAULT 'mql',
+      create_deal INTEGER NOT NULL DEFAULT 1,
+      fields_json TEXT NOT NULL DEFAULT '[]',
+      submission_count INTEGER NOT NULL DEFAULT 0,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS sequences (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      target_persona TEXT NOT NULL DEFAULT 'B2B Decision Makers',
+      steps_json TEXT NOT NULL DEFAULT '[]',
+      is_active INTEGER NOT NULL DEFAULT 1,
+      enrolled_count INTEGER NOT NULL DEFAULT 0,
+      replied_count INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS sequence_enrollments (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      sequence_id INTEGER NOT NULL REFERENCES sequences(id) ON DELETE CASCADE,
+      contact_id INTEGER NOT NULL REFERENCES contacts(id) ON DELETE CASCADE,
+      current_step INTEGER NOT NULL DEFAULT 1,
+      total_steps INTEGER NOT NULL DEFAULT 1,
+      status TEXT NOT NULL DEFAULT 'active',
+      last_executed_at TEXT,
+      enrolled_at TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE(sequence_id, contact_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS products (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      sku TEXT NOT NULL UNIQUE,
+      category TEXT NOT NULL DEFAULT 'Software Subscription',
+      unit_price REAL NOT NULL DEFAULT 0,
+      billing_cycle TEXT NOT NULL DEFAULT 'annual',
+      description TEXT NOT NULL DEFAULT '',
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS quotes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      quote_number TEXT NOT NULL UNIQUE,
+      title TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'draft',
+      contact_id INTEGER REFERENCES contacts(id) ON DELETE SET NULL,
+      company_id INTEGER REFERENCES companies(id) ON DELETE SET NULL,
+      deal_id INTEGER REFERENCES deals(id) ON DELETE SET NULL,
+      items_json TEXT NOT NULL DEFAULT '[]',
+      discount_pct REAL NOT NULL DEFAULT 0,
+      subtotal REAL NOT NULL DEFAULT 0,
+      total REAL NOT NULL DEFAULT 0,
+      valid_until TEXT NOT NULL,
+      notes TEXT NOT NULL DEFAULT '',
+      owner_id INTEGER REFERENCES owners(id) ON DELETE SET NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
     CREATE INDEX IF NOT EXISTS idx_contacts_company ON contacts(company_id);
     CREATE INDEX IF NOT EXISTS idx_contacts_lifecycle ON contacts(lifecycle_stage);
     CREATE INDEX IF NOT EXISTS idx_deals_stage ON deals(stage);
@@ -297,6 +368,8 @@ export function createDatabase(dbPath?: string): DatabaseSync {
     CREATE INDEX IF NOT EXISTS idx_meetings_contact ON meetings(contact_id);
     CREATE INDEX IF NOT EXISTS idx_emails_sent ON emails(sent_at DESC);
     CREATE INDEX IF NOT EXISTS idx_emails_contact ON emails(contact_id);
+    CREATE INDEX IF NOT EXISTS idx_quotes_deal ON quotes(deal_id);
+    CREATE INDEX IF NOT EXISTS idx_seq_enroll_contact ON sequence_enrollments(contact_id);
   `)
 
   // Safe additive migration for pre-existing local SQLite databases
