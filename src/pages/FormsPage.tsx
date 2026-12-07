@@ -115,6 +115,15 @@ export function FormsPage({ refreshKey, onChanged }: FormsPageProps) {
     setTimeout(() => setCopiedId(null), 1800)
   }
 
+  function copyCrossDomainTracker() {
+    const origin =
+      typeof window !== 'undefined' ? window.location.origin : 'https://pulsecrm-one.vercel.app'
+    const snippet = `<script src="${origin}/oa-lead-tracker.js"></script>\n<!-- Call window.PulseCRMTracker.submitWebsiteForm('${origin}', payload) on submit -->`
+    navigator.clipboard?.writeText(snippet).catch(() => undefined)
+    setCopiedId('oa-tracker')
+    setTimeout(() => setCopiedId(null), 1800)
+  }
+
   const totalSubmissions = forms.reduce((sum, f) => sum + f.submission_count, 0)
 
   return (
@@ -136,6 +145,44 @@ export function FormsPage({ refreshKey, onChanged }: FormsPageProps) {
             <Plus size={16} />
             <span>Create Lead Form</span>
           </button>
+        </div>
+      </div>
+
+      <div className="card" style={{ marginBottom: 18 }}>
+        <div className="card-header">
+          <div>
+            <h2>outsourceaccountants.com Tracked Website Forms</h2>
+            <div className="sub-text">
+              First-touch 30-day attribution (`gclid`, `fbclid`, UTMs, Referrer) separated into Contact + Attribution records
+            </div>
+          </div>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={copyCrossDomainTracker}
+          >
+            {copiedId === 'oa-tracker' ? <Check size={13} /> : <Code2 size={13} />}
+            <span>{copiedId === 'oa-tracker' ? 'Copied Tracker Snippet' : 'Copy Cross-Domain Script'}</span>
+          </button>
+        </div>
+        <div className="card-body" style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
+          <a
+            href="/bookkeeping-offer/"
+            className="btn btn-secondary btn-sm"
+            style={{ textDecoration: 'none' }}
+          >
+            <ExternalLink size={13} />
+            <span>Open Bookkeeping Landing Page (/bookkeeping-offer/)</span>
+          </a>
+          <a
+            href="/contact/"
+            className="btn btn-secondary btn-sm"
+            style={{ textDecoration: 'none' }}
+          >
+            <ExternalLink size={13} />
+            <span>Open Contact Us Form (/contact/)</span>
+          </a>
+          <code className="sub-text">POST /api/intake/website-form</code>
         </div>
       </div>
 

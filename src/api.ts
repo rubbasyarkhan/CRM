@@ -34,6 +34,8 @@ import type {
   Ticket,
   TicketDetail,
   WebhookDelivery,
+  WebsiteFormSubmissionPayload,
+  WebsiteFormSubmissionResponse,
   Workflow,
 } from '../shared/types.ts'
 
@@ -179,15 +181,32 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
-  // Contacts
-  getContacts: (params?: { search?: string; lifecycle?: string; minScore?: number }) => {
+  // Contacts & Website Intake
+  getContacts: (params?: {
+    search?: string
+    lifecycle?: string
+    minScore?: number
+    leadType?: string
+    trafficSource?: string
+    formSource?: string
+  }) => {
     const qs = new URLSearchParams()
     if (params?.search) qs.set('search', params.search)
     if (params?.lifecycle && params.lifecycle !== 'all') qs.set('lifecycle', params.lifecycle)
     if (params?.minScore) qs.set('minScore', String(params.minScore))
+    if (params?.leadType && params.leadType !== 'all') qs.set('leadType', params.leadType)
+    if (params?.trafficSource && params.trafficSource !== 'all')
+      qs.set('trafficSource', params.trafficSource)
+    if (params?.formSource && params.formSource !== 'all')
+      qs.set('formSource', params.formSource)
     const suffix = qs.toString() ? `?${qs.toString()}` : ''
     return request<Contact[]>(`/api/contacts${suffix}`)
   },
+  submitWebsiteForm: (payload: WebsiteFormSubmissionPayload) =>
+    request<WebsiteFormSubmissionResponse>('/api/intake/website-form', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   getContactDetail: (id: number) => request<ContactDetail>(`/api/contacts/${id}`),
   createContact: (data: Partial<Contact>) =>
     request<Contact>('/api/contacts', { method: 'POST', body: JSON.stringify(data) }),

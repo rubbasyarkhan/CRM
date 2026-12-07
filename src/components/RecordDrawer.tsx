@@ -14,17 +14,27 @@ import {
   X,
 } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
+import {
+  BOOKS_BEHIND_OPTIONS,
+  CLIENT_TYPE_OPTIONS,
+  CURRENT_SOFTWARE_OPTIONS,
+  PRIMARY_SERVICE_OPTIONS,
+} from '../../shared/leadTrackingConstants.ts'
 import type {
   Activity,
   ActivityType,
+  BooksBehind,
+  ClientType,
   Company,
   CompanyDetail,
   Contact,
   ContactDetail,
+  CurrentSoftware,
   Deal,
   DealDetail,
   Owner,
   PipelineStage,
+  PrimaryService,
   Task,
   Ticket,
   TicketDetail,
@@ -33,12 +43,18 @@ import { api } from '../api.ts'
 import {
   formatCurrency,
   formatRelativeTime,
+  formSourceBadgeClass,
+  formSourceLabel,
   initials,
   LEAD_STATUSES,
+  leadTypeBadgeClass,
+  leadTypeLabel,
   LIFECYCLE_STAGES,
   lifecycleLabel,
   priorityBadgeClass,
   TICKET_STATUSES,
+  trafficSourceBadgeClass,
+  trafficSourceLabel,
 } from '../utils.ts'
 
 export interface DrawerTarget {
@@ -127,6 +143,11 @@ export function RecordDrawer({
             lead_status: d.record.lead_status,
             company_id: d.record.company_id ?? '',
             owner_id: d.record.owner_id ?? 1,
+            client_type: d.record.client_type ?? '',
+            books_behind: d.record.books_behind ?? '',
+            current_software: d.record.current_software ?? '',
+            primary_service: d.record.primary_service ?? '',
+            help_message: d.record.help_message ?? '',
           },
         }
       }
@@ -250,6 +271,15 @@ export function RecordDrawer({
           lead_status: String(draft.lead_status) as Contact['lead_status'],
           company_id: draft.company_id ? Number(draft.company_id) : null,
           owner_id: Number(draft.owner_id) || 1,
+          client_type: (draft.client_type ? String(draft.client_type) : null) as ClientType | null,
+          books_behind: (draft.books_behind ? String(draft.books_behind) : null) as BooksBehind | null,
+          current_software: (draft.current_software
+            ? String(draft.current_software)
+            : null) as CurrentSoftware | null,
+          primary_service: (draft.primary_service
+            ? String(draft.primary_service)
+            : null) as PrimaryService | null,
+          help_message: draft.help_message ? String(draft.help_message) : null,
         })
       } else if (target.type === 'company') {
         await api.updateCompany(target.id, {
@@ -512,6 +542,83 @@ export function RecordDrawer({
                           </option>
                         ))}
                       </select>
+                    </div>
+                    <div className="prop-field">
+                      <label>Client Type (I am a)</label>
+                      <select
+                        className="select"
+                        value={String(draft.client_type ?? '')}
+                        onChange={(e) => setDraft({ ...draft, client_type: e.target.value })}
+                      >
+                        <option value="">—</option>
+                        {CLIENT_TYPE_OPTIONS.map((opt) => (
+                          <option key={opt} value={opt}>
+                            {opt}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="prop-field">
+                      <label>Books Currently Behind</label>
+                      <select
+                        className="select"
+                        value={String(draft.books_behind ?? '')}
+                        onChange={(e) => setDraft({ ...draft, books_behind: e.target.value })}
+                      >
+                        <option value="">—</option>
+                        {BOOKS_BEHIND_OPTIONS.map((opt) => (
+                          <option key={opt} value={opt}>
+                            {opt}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="prop-field">
+                      <label>Current Software</label>
+                      <select
+                        className="select"
+                        value={String(draft.current_software ?? '')}
+                        onChange={(e) => setDraft({ ...draft, current_software: e.target.value })}
+                      >
+                        <option value="">—</option>
+                        {CURRENT_SOFTWARE_OPTIONS.map((opt) => (
+                          <option key={opt} value={opt}>
+                            {opt}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="prop-field">
+                      <label>Primary Service</label>
+                      <select
+                        className="select"
+                        value={String(draft.primary_service ?? '')}
+                        onChange={(e) => setDraft({ ...draft, primary_service: e.target.value })}
+                      >
+                        <option value="">—</option>
+                        {PRIMARY_SERVICE_OPTIONS.map((opt) => (
+                          <option key={opt} value={opt}>
+                            {opt}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="prop-field">
+                      <label>Help Message</label>
+                      <textarea
+                        className="textarea"
+                        rows={2}
+                        value={String(draft.help_message ?? '')}
+                        onChange={(e) => setDraft({ ...draft, help_message: e.target.value })}
+                      />
+                    </div>
+                    <div className="prop-field">
+                      <label>Consent Status</label>
+                      <div className="sub-text" style={{ paddingTop: 2 }}>
+                        {contactDetail?.record.consent
+                          ? `Confirmed${contactDetail.record.consent_at ? ` (${new Date(contactDetail.record.consent_at).toLocaleDateString()})` : ''}`
+                          : 'Not recorded'}
+                      </div>
                     </div>
                   </>
                 )}
@@ -799,8 +906,137 @@ export function RecordDrawer({
               )}
             </div>
 
-            {/* RIGHT COLUMN: ASSOCIATIONS */}
+            {/* RIGHT COLUMN: LEAD ATTRIBUTION & ASSOCIATIONS */}
             <div className="drawer-col drawer-col-right">
+              {target.type === 'contact' && (
+                <section
+                  id="contact-attribution-section"
+                  aria-label="Lead Attribution"
+                  className="card attribution-section"
+                  style={{ marginBottom: 18 }}
+                >
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      marginBottom: 10,
+                    }}
+                  >
+                    <h3
+                      style={{
+                        fontSize: 12.5,
+                        textTransform: 'uppercase',
+                        letterSpacing: '0.06em',
+                        color: 'var(--text-primary)',
+                      }}
+                    >
+                      Lead Attribution (First-Touch)
+                    </h3>
+                    {contactDetail?.attribution && (
+                      <span
+                        className={`badge ${leadTypeBadgeClass(contactDetail.attribution.lead_type)}`}
+                      >
+                        {leadTypeLabel(contactDetail.attribution.lead_type)}
+                      </span>
+                    )}
+                  </div>
+
+                  {!contactDetail?.attribution ? (
+                    <div className="sub-text">
+                      No website attribution captured for this contact yet.
+                    </div>
+                  ) : (
+                    <div className="attribution-grid">
+                      <div className="attribution-row">
+                        <span className="attribution-label">Lead Type</span>
+                        <span className="attribution-value">
+                          <span
+                            className={`badge ${leadTypeBadgeClass(contactDetail.attribution.lead_type)}`}
+                          >
+                            {leadTypeLabel(contactDetail.attribution.lead_type)}
+                          </span>
+                        </span>
+                      </div>
+                      <div className="attribution-row">
+                        <span className="attribution-label">Traffic Source</span>
+                        <span className="attribution-value">
+                          <span
+                            className={`badge ${trafficSourceBadgeClass(contactDetail.attribution.traffic_source)}`}
+                          >
+                            {trafficSourceLabel(contactDetail.attribution.traffic_source)}
+                          </span>
+                        </span>
+                      </div>
+                      <div className="attribution-row">
+                        <span className="attribution-label">Form Source</span>
+                        <span className="attribution-value">
+                          <span
+                            className={`badge ${formSourceBadgeClass(contactDetail.attribution.form_source)}`}
+                          >
+                            {formSourceLabel(contactDetail.attribution.form_source)}
+                          </span>
+                        </span>
+                      </div>
+                      <div className="attribution-row">
+                        <span className="attribution-label">UTM Source</span>
+                        <span className="attribution-value">
+                          {contactDetail.attribution.utm_source || '—'}
+                        </span>
+                      </div>
+                      <div className="attribution-row">
+                        <span className="attribution-label">UTM Medium</span>
+                        <span className="attribution-value">
+                          {contactDetail.attribution.utm_medium || '—'}
+                        </span>
+                      </div>
+                      <div className="attribution-row">
+                        <span className="attribution-label">UTM Campaign</span>
+                        <span className="attribution-value">
+                          {contactDetail.attribution.utm_campaign || '—'}
+                        </span>
+                      </div>
+                      <div className="attribution-row">
+                        <span className="attribution-label">UTM Content</span>
+                        <span className="attribution-value">
+                          {contactDetail.attribution.utm_content || '—'}
+                        </span>
+                      </div>
+                      <div className="attribution-row">
+                        <span className="attribution-label">UTM Term</span>
+                        <span className="attribution-value">
+                          {contactDetail.attribution.utm_term || '—'}
+                        </span>
+                      </div>
+                      <div className="attribution-row">
+                        <span className="attribution-label">Google Click ID</span>
+                        <span className="attribution-value">
+                          {contactDetail.attribution.gclid || '—'}
+                        </span>
+                      </div>
+                      <div className="attribution-row">
+                        <span className="attribution-label">Meta Click ID</span>
+                        <span className="attribution-value">
+                          {contactDetail.attribution.fbclid || '—'}
+                        </span>
+                      </div>
+                      <div className="attribution-row">
+                        <span className="attribution-label">Landing URL</span>
+                        <span className="attribution-value">
+                          {contactDetail.attribution.landing_url || '—'}
+                        </span>
+                      </div>
+                      <div className="attribution-row">
+                        <span className="attribution-label">Referrer</span>
+                        <span className="attribution-value">
+                          {contactDetail.attribution.referrer || '—'}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+                </section>
+              )}
+
               <h3 style={{ fontSize: 13, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--text-muted)', marginBottom: 14 }}>
                 Associations
               </h3>

@@ -24,13 +24,22 @@ import { SequencesPage } from './pages/SequencesPage.tsx'
 import { SettingsPage } from './pages/SettingsPage.tsx'
 import { TasksPage } from './pages/TasksPage.tsx'
 import { TicketsPage } from './pages/TicketsPage.tsx'
+import { WebsiteFormPage } from './pages/WebsiteFormPage.tsx'
 
 interface ToastItem {
   id: number
   message: string
 }
 
-export function App() {
+function getStandaloneFormRoute(): 'landing_page' | 'contact_page' | null {
+  if (typeof window === 'undefined') return null
+  const normalized = window.location.pathname.replace(/\/+$/, '').toLowerCase()
+  if (normalized === '/bookkeeping-offer') return 'landing_page'
+  if (normalized === '/contact') return 'contact_page'
+  return null
+}
+
+function CrmWorkspaceApp() {
   const [route, setRoute] = useState<NavRoute>('dashboard')
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [owners, setOwners] = useState<Owner[]>([])
@@ -323,6 +332,14 @@ export function App() {
       </div>
     </div>
   )
+}
+
+export function App() {
+  const standaloneForm = getStandaloneFormRoute()
+  if (standaloneForm) {
+    return <WebsiteFormPage formType={standaloneForm} />
+  }
+  return <CrmWorkspaceApp />
 }
 
 export default App

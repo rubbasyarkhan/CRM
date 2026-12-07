@@ -1,6 +1,6 @@
 // server/index.ts
 import cors from "cors";
-import express6 from "express";
+import express7 from "express";
 import fs2 from "node:fs";
 import path2 from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,6 +9,118 @@ import { fileURLToPath } from "node:url";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+
+// server/migrations.ts
+function getColumnNames(db, table) {
+  const rows = db.prepare(`PRAGMA table_info(${table})`).all();
+  return new Set(rows.map((r) => r.name));
+}
+var CONTACTS_INTAKE_COLUMNS = [
+  { name: "client_type", definition: "TEXT DEFAULT NULL" },
+  { name: "books_behind", definition: "TEXT DEFAULT NULL" },
+  { name: "current_software", definition: "TEXT DEFAULT NULL" },
+  { name: "primary_service", definition: "TEXT DEFAULT NULL" },
+  { name: "help_message", definition: "TEXT DEFAULT NULL" },
+  { name: "consent", definition: "INTEGER NOT NULL DEFAULT 0" },
+  { name: "consent_at", definition: "TEXT DEFAULT NULL" }
+];
+var MIGRATIONS = [
+  {
+    version: "001_lead_source_tracking",
+    name: "Add website form intake fields on contacts and separate contact_attributions table",
+    up: (db) => {
+      const existingCols = getColumnNames(db, "contacts");
+      for (const col of CONTACTS_INTAKE_COLUMNS) {
+        if (!existingCols.has(col.name)) {
+          db.exec(`ALTER TABLE contacts ADD COLUMN ${col.name} ${col.definition};`);
+        }
+      }
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS contact_attributions (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          contact_id INTEGER NOT NULL UNIQUE REFERENCES contacts(id) ON DELETE CASCADE,
+          form_source TEXT NOT NULL CHECK (form_source IN ('landing_page', 'contact_page')),
+          lead_type TEXT NOT NULL CHECK (lead_type IN ('paid', 'organic')),
+          traffic_source TEXT NOT NULL CHECK (traffic_source IN ('google', 'meta', 'direct/other')),
+          utm_source TEXT DEFAULT NULL,
+          utm_medium TEXT DEFAULT NULL,
+          utm_campaign TEXT DEFAULT NULL,
+          utm_content TEXT DEFAULT NULL,
+          utm_term TEXT DEFAULT NULL,
+          gclid TEXT DEFAULT NULL,
+          fbclid TEXT DEFAULT NULL,
+          landing_url TEXT DEFAULT NULL,
+          referrer TEXT DEFAULT NULL,
+          first_touched_at TEXT DEFAULT NULL,
+          created_at TEXT NOT NULL DEFAULT (datetime('now')),
+          updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_contact_attributions_contact ON contact_attributions(contact_id);
+        CREATE INDEX IF NOT EXISTS idx_contact_attributions_lead_type ON contact_attributions(lead_type);
+        CREATE INDEX IF NOT EXISTS idx_contact_attributions_traffic_source ON contact_attributions(traffic_source);
+        CREATE INDEX IF NOT EXISTS idx_contact_attributions_form_source ON contact_attributions(form_source);
+      `);
+    },
+    down: (db) => {
+      db.exec(`
+        DROP INDEX IF EXISTS idx_contact_attributions_form_source;
+        DROP INDEX IF EXISTS idx_contact_attributions_traffic_source;
+        DROP INDEX IF EXISTS idx_contact_attributions_lead_type;
+        DROP INDEX IF EXISTS idx_contact_attributions_contact;
+        DROP TABLE IF EXISTS contact_attributions;
+      `);
+      const existingCols = getColumnNames(db, "contacts");
+      for (const col of CONTACTS_INTAKE_COLUMNS) {
+        if (existingCols.has(col.name)) {
+          db.exec(`ALTER TABLE contacts DROP COLUMN ${col.name};`);
+        }
+      }
+    }
+  }
+];
+function ensureMigrationsTable(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS schema_migrations (
+      version TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      applied_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+  `);
+}
+function getAppliedMigrations(db) {
+  ensureMigrationsTable(db);
+  const rows = db.prepare("SELECT version FROM schema_migrations ORDER BY version ASC").all();
+  return rows.map((r) => r.version);
+}
+function runMigrations(db) {
+  ensureMigrationsTable(db);
+  const applied = new Set(getAppliedMigrations(db));
+  const newlyApplied = [];
+  for (const migration of MIGRATIONS) {
+    if (applied.has(migration.version)) {
+      continue;
+    }
+    db.exec("BEGIN IMMEDIATE;");
+    try {
+      migration.up(db);
+      db.prepare(
+        `INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)`
+      ).run(migration.version, migration.name, (/* @__PURE__ */ new Date()).toISOString());
+      db.exec("COMMIT;");
+      newlyApplied.push(migration.version);
+    } catch (err) {
+      try {
+        db.exec("ROLLBACK;");
+      } catch {
+      }
+      throw err;
+    }
+  }
+  return newlyApplied;
+}
+
+// server/db.ts
 function createDatabase(dbPath) {
   const defaultPath = process.env.VERCEL ? path.join("/tmp", "pulsecrm.sqlite") : path.resolve(process.cwd(), "data", "crm.sqlite");
   const resolvedPath = dbPath ?? process.env.CRM_DB_PATH ?? defaultPath;
@@ -386,6 +498,7 @@ function createDatabase(dbPath) {
   if (!colNames.has("rbac_role")) {
     db.exec(`ALTER TABLE owners ADD COLUMN rbac_role TEXT NOT NULL DEFAULT 'rep'`);
   }
+  runMigrations(db);
   return db;
 }
 
@@ -613,7 +726,8 @@ function enforceAuthIfEnabled(db) {
       "/auth/demo-login",
       "/webhooks/inbound/lead",
       "/webhooks/calendly",
-      "/webhooks/mail/inbound"
+      "/webhooks/mail/inbound",
+      "/intake/website-form"
     ];
     if (publicPaths.some((p) => req.path === p) || req.path.startsWith("/forms/public/")) {
       next();
@@ -3362,6 +3476,30 @@ function createLeadGenRouter(db) {
 // server/routes.ts
 import express5 from "express";
 
+// shared/leadTrackingConstants.ts
+var FORM_SOURCES = ["landing_page", "contact_page"];
+var CLIENT_TYPE_OPTIONS = ["Business Owner", "Accounting Firm"];
+var BOOKS_BEHIND_OPTIONS = ["Yes", "No"];
+var CURRENT_SOFTWARE_OPTIONS = [
+  "Wave",
+  "Zoho Books",
+  "FreshBooks",
+  "Sage",
+  "QuickBooks Online",
+  "QuickBooks Desktop",
+  "Xero",
+  "Other/not sure"
+];
+var PRIMARY_SERVICE_OPTIONS = [
+  "Monthly bookkeeping",
+  "Cleanup & catch-up",
+  "Payroll support",
+  "Tax support & year-end records",
+  "White-label accounting",
+  "Dedicated accounting staff",
+  "Other"
+];
+
 // server/seed.ts
 import crypto4 from "node:crypto";
 function daysFromToday(offsetDays) {
@@ -4267,6 +4405,7 @@ function seedDatabase(db, force = false) {
     DELETE FROM tasks;
     DELETE FROM tickets;
     DELETE FROM deals;
+    DELETE FROM contact_attributions;
     DELETE FROM contacts;
     DELETE FROM companies;
     DELETE FROM pipeline_stages;
@@ -4915,14 +5054,35 @@ function createApiRouter(db) {
     const rows = db.prepare(
       `SELECT c.id, c.first_name, c.last_name, c.email, c.phone, c.job_title,
                 c.lifecycle_stage, c.lead_status, c.source,
-                COALESCE(co.name, '') as company, COALESCE(o.name, '') as owner, c.created_at
+                COALESCE(co.name, '') as company, COALESCE(o.name, '') as owner,
+                COALESCE(ca.lead_type, '') as lead_type,
+                COALESCE(ca.traffic_source, '') as traffic_source,
+                COALESCE(ca.form_source, '') as form_source,
+                c.created_at
          FROM contacts c
          LEFT JOIN companies co ON co.id = c.company_id
          LEFT JOIN owners o ON o.id = c.owner_id
+         LEFT JOIN contact_attributions ca ON ca.contact_id = c.id
          ORDER BY c.id ASC`
     ).all();
     const csv = toCsv(
-      ["id", "first_name", "last_name", "email", "phone", "job_title", "lifecycle_stage", "lead_status", "source", "company", "owner", "created_at"],
+      [
+        "id",
+        "first_name",
+        "last_name",
+        "email",
+        "phone",
+        "job_title",
+        "lifecycle_stage",
+        "lead_status",
+        "source",
+        "company",
+        "owner",
+        "lead_type",
+        "traffic_source",
+        "form_source",
+        "created_at"
+      ],
       rows
     );
     res.setHeader("Content-Type", "text/csv; charset=utf-8");
@@ -4934,6 +5094,9 @@ function createApiRouter(db) {
     const lifecycle = String(req.query.lifecycle ?? "").trim();
     const ownerId = req.query.ownerId ? Number(req.query.ownerId) : null;
     const minScore = req.query.minScore ? Number(req.query.minScore) : 0;
+    const leadType = String(req.query.leadType ?? "").trim();
+    const trafficSource = String(req.query.trafficSource ?? "").trim();
+    const formSource = String(req.query.formSource ?? "").trim();
     const clauses = [];
     const params = [];
     if (search) {
@@ -4951,12 +5114,27 @@ function createApiRouter(db) {
       clauses.push("c.owner_id = ?");
       params.push(ownerId);
     }
+    if (leadType && leadType !== "all") {
+      clauses.push("ca.lead_type = ?");
+      params.push(leadType);
+    }
+    if (trafficSource && trafficSource !== "all") {
+      clauses.push("ca.traffic_source = ?");
+      params.push(trafficSource);
+    }
+    if (formSource && formSource !== "all") {
+      clauses.push("ca.form_source = ?");
+      params.push(formSource);
+    }
     const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
     const rows = db.prepare(
       `SELECT c.*,
                 co.name as company_name,
                 o.name as owner_name,
                 o.avatar_color as owner_color,
+                ca.lead_type as lead_type,
+                ca.traffic_source as traffic_source,
+                ca.form_source as form_source,
                 (SELECT COUNT(*) FROM deals d WHERE d.contact_id = c.id) as deal_count,
                 MIN(100,
                   (CASE c.lifecycle_stage
@@ -4976,6 +5154,7 @@ function createApiRouter(db) {
          FROM contacts c
          LEFT JOIN companies co ON co.id = c.company_id
          LEFT JOIN owners o ON o.id = c.owner_id
+         LEFT JOIN contact_attributions ca ON ca.contact_id = c.id
          ${where}
          ORDER BY c.updated_at DESC`
     ).all(...params);
@@ -5013,6 +5192,7 @@ function createApiRouter(db) {
       res.status(404).json({ error: "Contact not found" });
       return;
     }
+    const attribution = db.prepare("SELECT * FROM contact_attributions WHERE contact_id = ?").get(id) ?? null;
     const company = record.company_id ? db.prepare("SELECT * FROM companies WHERE id = ?").get(record.company_id) : null;
     const deals = db.prepare(
       `SELECT d.*, ps.label as stage_label, ps.color as stage_color, ps.probability as stage_probability
@@ -5032,7 +5212,7 @@ function createApiRouter(db) {
     ).all(id);
     const meetings = db.prepare("SELECT * FROM meetings WHERE contact_id = ? ORDER BY start_time DESC").all(id);
     const emails = db.prepare("SELECT * FROM emails WHERE contact_id = ? ORDER BY sent_at DESC LIMIT 10").all(id);
-    res.json({ record, company, deals, tickets, tasks, activities, meetings, emails });
+    res.json({ record, attribution, company, deals, tickets, tasks, activities, meetings, emails });
   });
   router.post("/contacts", (req, res) => {
     const {
@@ -5113,12 +5293,49 @@ function createApiRouter(db) {
       return;
     }
     const b = req.body ?? {};
+    function resolveOptionalEnum(raw, allowed, fallback, fieldName) {
+      if (raw === void 0) return fallback ?? null;
+      if (raw === null) return null;
+      const trimmed = String(raw).trim();
+      if (!trimmed) return null;
+      if (!allowed.includes(trimmed)) {
+        throw new Error(`Invalid option for ${fieldName}: "${trimmed}"`);
+      }
+      return trimmed;
+    }
     const now = (/* @__PURE__ */ new Date()).toISOString();
     try {
+      const nextClientType = resolveOptionalEnum(
+        b.client_type,
+        CLIENT_TYPE_OPTIONS,
+        existing.client_type,
+        "client_type"
+      );
+      const nextBooksBehind = resolveOptionalEnum(
+        b.books_behind,
+        BOOKS_BEHIND_OPTIONS,
+        existing.books_behind,
+        "books_behind"
+      );
+      const nextSoftware = resolveOptionalEnum(
+        b.current_software,
+        CURRENT_SOFTWARE_OPTIONS,
+        existing.current_software,
+        "current_software"
+      );
+      const nextService = resolveOptionalEnum(
+        b.primary_service,
+        PRIMARY_SERVICE_OPTIONS,
+        existing.primary_service,
+        "primary_service"
+      );
+      const nextHelpMessage = b.help_message !== void 0 ? b.help_message === null || !String(b.help_message).trim() ? null : String(b.help_message).trim().slice(0, 2e3) : existing.help_message ?? null;
       db.prepare(
         `UPDATE contacts SET
           first_name = ?, last_name = ?, email = ?, phone = ?, job_title = ?,
-          lifecycle_stage = ?, lead_status = ?, source = ?, company_id = ?, owner_id = ?, updated_at = ?
+          lifecycle_stage = ?, lead_status = ?, source = ?, company_id = ?, owner_id = ?,
+          client_type = ?, books_behind = ?, current_software = ?, primary_service = ?, help_message = ?,
+          updated_at = ?
          WHERE id = ?`
       ).run(
         b.first_name !== void 0 ? String(b.first_name).trim() : existing.first_name,
@@ -5131,14 +5348,21 @@ function createApiRouter(db) {
         b.source ?? existing.source,
         b.company_id !== void 0 ? b.company_id ? Number(b.company_id) : null : existing.company_id,
         b.owner_id !== void 0 ? b.owner_id ? Number(b.owner_id) : null : existing.owner_id,
+        nextClientType,
+        nextBooksBehind,
+        nextSoftware,
+        nextService,
+        nextHelpMessage,
         now,
         id
       );
       const updated = db.prepare(
-        `SELECT c.*, co.name as company_name, o.name as owner_name, o.avatar_color as owner_color
+        `SELECT c.*, co.name as company_name, o.name as owner_name, o.avatar_color as owner_color,
+                  ca.lead_type as lead_type, ca.traffic_source as traffic_source, ca.form_source as form_source
            FROM contacts c
            LEFT JOIN companies co ON co.id = c.company_id
            LEFT JOIN owners o ON o.id = c.owner_id
+           LEFT JOIN contact_attributions ca ON ca.contact_id = c.id
            WHERE c.id = ?`
       ).get(id);
       res.json(updated);
@@ -6082,15 +6306,608 @@ function createApiRouter(db) {
   return router;
 }
 
+// server/websiteIntakeRoutes.ts
+import express6 from "express";
+
+// server/leadAttribution.ts
+var PAID_MEDIUMS = /* @__PURE__ */ new Set([
+  "cpc",
+  "ppc",
+  "paid",
+  "paid_search",
+  "paid-search",
+  "paidsearch",
+  "paid_social",
+  "paid-social",
+  "paidsocial",
+  "cpm",
+  "cpv",
+  "cpa",
+  "cpl",
+  "display",
+  "retargeting",
+  "remarketing",
+  "sponsored",
+  "sem",
+  "ads",
+  "ad",
+  "social_paid",
+  "social-paid",
+  "paid_ad",
+  "paid-ad"
+]);
+var META_UTM_SOURCES = /* @__PURE__ */ new Set(["facebook", "fb", "instagram", "ig", "meta"]);
+var ALLOWED_ATTRIBUTION_KEYS = /* @__PURE__ */ new Set([
+  "utm_source",
+  "utm_medium",
+  "utm_campaign",
+  "utm_content",
+  "utm_term",
+  "gclid",
+  "fbclid",
+  "landing_url",
+  "referrer",
+  "first_touched_at"
+]);
+function isPlainObject(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function cleanOptionalString(raw, fieldName, maxLength) {
+  if (raw === void 0 || raw === null) return null;
+  if (typeof raw !== "string") {
+    throw new Error(`Attribution field "${fieldName}" must be a string or null`);
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (trimmed.length > maxLength) {
+    throw new Error(`Attribution field "${fieldName}" exceeds maximum length of ${maxLength}`);
+  }
+  return trimmed;
+}
+function cleanOptionalHttpUrl(raw, fieldName) {
+  const val = cleanOptionalString(raw, fieldName, 2e3);
+  if (!val) return null;
+  try {
+    const parsed = new URL(val);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      throw new Error(`Attribution field "${fieldName}" must use http:// or https://`);
+    }
+    return parsed.toString();
+  } catch (err) {
+    if (err instanceof Error && err.message.startsWith("Attribution field")) {
+      throw err;
+    }
+    throw new Error(`Attribution field "${fieldName}" must be a valid URL`);
+  }
+}
+function sanitizeAttributionInput(raw) {
+  if (raw === void 0 || raw === null) {
+    return {
+      utm_source: null,
+      utm_medium: null,
+      utm_campaign: null,
+      utm_content: null,
+      utm_term: null,
+      gclid: null,
+      fbclid: null,
+      landing_url: null,
+      referrer: null,
+      first_touched_at: null
+    };
+  }
+  if (!isPlainObject(raw)) {
+    throw new Error("Attribution payload must be an object");
+  }
+  for (const key of Object.keys(raw)) {
+    if (!ALLOWED_ATTRIBUTION_KEYS.has(key)) {
+      throw new Error(`Unexpected attribution field: ${key}`);
+    }
+  }
+  const firstTouchedRaw = cleanOptionalString(raw.first_touched_at, "first_touched_at", 64);
+  let firstTouchedAt = null;
+  if (firstTouchedRaw) {
+    const ms = Date.parse(firstTouchedRaw);
+    if (Number.isNaN(ms)) {
+      throw new Error('Attribution field "first_touched_at" must be a valid ISO timestamp');
+    }
+    firstTouchedAt = new Date(ms).toISOString();
+  }
+  return {
+    utm_source: cleanOptionalString(raw.utm_source, "utm_source", 255),
+    utm_medium: cleanOptionalString(raw.utm_medium, "utm_medium", 255),
+    utm_campaign: cleanOptionalString(raw.utm_campaign, "utm_campaign", 255),
+    utm_content: cleanOptionalString(raw.utm_content, "utm_content", 255),
+    utm_term: cleanOptionalString(raw.utm_term, "utm_term", 255),
+    gclid: cleanOptionalString(raw.gclid, "gclid", 255),
+    fbclid: cleanOptionalString(raw.fbclid, "fbclid", 255),
+    landing_url: cleanOptionalHttpUrl(raw.landing_url, "landing_url"),
+    referrer: cleanOptionalHttpUrl(raw.referrer, "referrer"),
+    first_touched_at: firstTouchedAt
+  };
+}
+function isPaidMedium(medium) {
+  if (!medium) return false;
+  const normalized = medium.trim().toLowerCase();
+  if (!normalized) return false;
+  if (PAID_MEDIUMS.has(normalized)) return true;
+  if (normalized === "organic" || normalized === "referral" || normalized === "direct" || normalized === "none" || normalized === "email" || normalized === "social") {
+    return false;
+  }
+  return /\b(cpc|ppc|paid|cpm|cpv|cpa|cpl|sem|retargeting|remarketing|sponsored)\b/i.test(
+    normalized
+  );
+}
+function classifyReferrerSource(referrer, landingUrl) {
+  if (!referrer) {
+    return { identifiable: false, trafficSource: "direct/other" };
+  }
+  try {
+    const refUrl = new URL(referrer);
+    const refHost = refUrl.hostname.toLowerCase();
+    if (!refHost) {
+      return { identifiable: false, trafficSource: "direct/other" };
+    }
+    if (landingUrl) {
+      try {
+        const landHost = new URL(landingUrl).hostname.toLowerCase();
+        if (landHost && landHost === refHost) {
+          return { identifiable: false, trafficSource: "direct/other" };
+        }
+      } catch {
+      }
+    }
+    if (/(^|\.)google\.[a-z.]+$/i.test(refHost)) {
+      return { identifiable: true, trafficSource: "google" };
+    }
+    if (/(^|\.)(facebook\.com|fb\.com|instagram\.com|threads\.net)$/i.test(refHost)) {
+      return { identifiable: true, trafficSource: "meta" };
+    }
+    return { identifiable: true, trafficSource: "direct/other" };
+  } catch {
+    return { identifiable: false, trafficSource: "direct/other" };
+  }
+}
+function classifyLeadAttribution(formSource, attribution) {
+  const sanitized = sanitizeAttributionInput(attribution);
+  const utmSourceLower = sanitized.utm_source?.toLowerCase() ?? "";
+  const paidMedium = isPaidMedium(sanitized.utm_medium);
+  if (sanitized.gclid || utmSourceLower === "google" && paidMedium) {
+    return {
+      ...sanitized,
+      form_source: formSource,
+      lead_type: "paid",
+      traffic_source: "google"
+    };
+  }
+  if (sanitized.fbclid || META_UTM_SOURCES.has(utmSourceLower) && paidMedium) {
+    return {
+      ...sanitized,
+      form_source: formSource,
+      lead_type: "paid",
+      traffic_source: "meta"
+    };
+  }
+  const referrerClass = classifyReferrerSource(sanitized.referrer, sanitized.landing_url);
+  const hasAnyUtm = Boolean(
+    sanitized.utm_source || sanitized.utm_medium || sanitized.utm_campaign || sanitized.utm_content || sanitized.utm_term
+  );
+  if (hasAnyUtm || referrerClass.identifiable) {
+    let trafficSource = "direct/other";
+    if (utmSourceLower === "google") {
+      trafficSource = "google";
+    } else if (META_UTM_SOURCES.has(utmSourceLower)) {
+      trafficSource = "meta";
+    } else if (referrerClass.identifiable) {
+      trafficSource = referrerClass.trafficSource;
+    }
+    return {
+      ...sanitized,
+      form_source: formSource,
+      lead_type: "organic",
+      traffic_source: trafficSource
+    };
+  }
+  return {
+    ...sanitized,
+    form_source: formSource,
+    lead_type: formSource === "landing_page" ? "paid" : "organic",
+    traffic_source: "direct/other"
+  };
+}
+
+// server/websiteIntakeRoutes.ts
+var EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+var PHONE_CHARS_RE = /^[0-9+().\-\s]{7,30}$/;
+var FREE_EMAIL_DOMAINS2 = /* @__PURE__ */ new Set([
+  "gmail.com",
+  "googlemail.com",
+  "yahoo.com",
+  "outlook.com",
+  "hotmail.com",
+  "live.com",
+  "icloud.com",
+  "aol.com",
+  "proton.me",
+  "protonmail.com"
+]);
+var LANDING_PAGE_ALLOWED_KEYS = /* @__PURE__ */ new Set([
+  "form_source",
+  "first_name",
+  "email",
+  "business_name",
+  "books_behind",
+  "phone",
+  "consent",
+  "attribution",
+  "honeypot"
+]);
+var CONTACT_PAGE_ALLOWED_KEYS = /* @__PURE__ */ new Set([
+  "form_source",
+  "client_type",
+  "full_name",
+  "email",
+  "work_email",
+  "business_name",
+  "phone",
+  "current_software",
+  "primary_service",
+  "help_message",
+  "consent",
+  "attribution",
+  "honeypot"
+]);
+function isPlainObject2(val) {
+  return typeof val === "object" && val !== null && !Array.isArray(val);
+}
+function asTrimmedString(val, field, maxLength) {
+  if (val === void 0 || val === null) return "";
+  if (typeof val !== "string") {
+    throw new Error(`Field "${field}" must be a string`);
+  }
+  const trimmed = val.trim();
+  if (trimmed.length > maxLength) {
+    throw new Error(`Field "${field}" exceeds maximum length of ${maxLength}`);
+  }
+  return trimmed;
+}
+function createWebsiteIntakeRouter(db) {
+  const router = express6.Router();
+  const intakeLimiter = createRateLimiter({ windowMs: 6e4, max: 60 });
+  router.post("/intake/website-form", intakeLimiter, (req, res) => {
+    const body = req.body;
+    if (!isPlainObject2(body)) {
+      res.status(400).json({ error: "Invalid request body; expected JSON object" });
+      return;
+    }
+    if ("title" in body) {
+      res.status(400).json({ error: "Unsupported field: title" });
+      return;
+    }
+    if (body.honeypot !== void 0 && body.honeypot !== null) {
+      if (typeof body.honeypot !== "string") {
+        res.status(400).json({ error: 'Field "honeypot" must be a string' });
+        return;
+      }
+      if (body.honeypot.trim().length > 0) {
+        const ignoredResp = {
+          submitted: false,
+          accepted: true,
+          ignored: true
+        };
+        res.status(200).json(ignoredResp);
+        return;
+      }
+    }
+    const formSourceRaw = body.form_source;
+    if (typeof formSourceRaw !== "string" || !FORM_SOURCES.includes(formSourceRaw)) {
+      res.status(400).json({
+        error: 'form_source must be either "landing_page" or "contact_page"'
+      });
+      return;
+    }
+    const formSource = formSourceRaw;
+    const allowedKeys = formSource === "landing_page" ? LANDING_PAGE_ALLOWED_KEYS : CONTACT_PAGE_ALLOWED_KEYS;
+    for (const key of Object.keys(body)) {
+      if (!allowedKeys.has(key)) {
+        res.status(400).json({ error: `Unexpected field "${key}" for ${formSource}` });
+        return;
+      }
+    }
+    if (body.consent !== true) {
+      res.status(400).json({ error: "Explicit consent (consent: true) is required" });
+      return;
+    }
+    let firstName = "";
+    let lastName = "";
+    let normalizedEmail = "";
+    let phone = "";
+    let businessName = "";
+    let booksBehind = null;
+    let clientType = null;
+    let currentSoftware = null;
+    let primaryService = null;
+    let helpMessage = null;
+    try {
+      const rawEmail = formSource === "contact_page" ? body.work_email !== void 0 ? asTrimmedString(body.work_email, "work_email", 254) : asTrimmedString(body.email, "email", 254) : asTrimmedString(body.email, "email", 254);
+      normalizedEmail = rawEmail.toLowerCase();
+      if (!normalizedEmail || !EMAIL_RE.test(normalizedEmail)) {
+        res.status(400).json({ error: "A valid email address is required" });
+        return;
+      }
+      phone = asTrimmedString(body.phone, "phone", 30);
+      const digitsOnly = phone.replace(/\D/g, "");
+      if (!phone || !PHONE_CHARS_RE.test(phone) || digitsOnly.length < 7) {
+        res.status(400).json({ error: "A valid phone number (at least 7 digits) is required" });
+        return;
+      }
+      businessName = asTrimmedString(body.business_name, "business_name", 160);
+      if (formSource === "landing_page") {
+        firstName = asTrimmedString(body.first_name, "first_name", 100);
+        if (!firstName) {
+          res.status(400).json({ error: "first_name is required" });
+          return;
+        }
+        const rawBooksBehind = asTrimmedString(body.books_behind, "books_behind", 10);
+        if (!BOOKS_BEHIND_OPTIONS.includes(rawBooksBehind)) {
+          res.status(400).json({
+            error: 'books_behind is required and must be "Yes" or "No"'
+          });
+          return;
+        }
+        booksBehind = rawBooksBehind;
+      } else {
+        const rawClientType = asTrimmedString(body.client_type, "client_type", 40);
+        if (!CLIENT_TYPE_OPTIONS.includes(rawClientType)) {
+          res.status(400).json({
+            error: 'client_type is required and must be "Business Owner" or "Accounting Firm"'
+          });
+          return;
+        }
+        clientType = rawClientType;
+        const fullName = asTrimmedString(body.full_name, "full_name", 160);
+        if (!fullName) {
+          res.status(400).json({ error: "full_name is required" });
+          return;
+        }
+        const parts = fullName.split(/\s+/);
+        firstName = parts[0] ?? "";
+        lastName = parts.slice(1).join(" ");
+        const rawSoftware = asTrimmedString(body.current_software, "current_software", 60);
+        if (rawSoftware) {
+          if (!CURRENT_SOFTWARE_OPTIONS.includes(rawSoftware)) {
+            res.status(400).json({
+              error: `Invalid current_software option: "${rawSoftware}"`
+            });
+            return;
+          }
+          currentSoftware = rawSoftware;
+        }
+        const rawService = asTrimmedString(body.primary_service, "primary_service", 80);
+        if (rawService) {
+          if (!PRIMARY_SERVICE_OPTIONS.includes(rawService)) {
+            res.status(400).json({
+              error: `Invalid primary_service option: "${rawService}"`
+            });
+            return;
+          }
+          primaryService = rawService;
+        }
+        const rawHelp = asTrimmedString(body.help_message, "help_message", 2e3);
+        helpMessage = rawHelp || null;
+      }
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : "Invalid form field"
+      });
+      return;
+    }
+    let classified;
+    try {
+      classified = classifyLeadAttribution(formSource, body.attribution ?? {});
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : "Invalid attribution metadata"
+      });
+      return;
+    }
+    const now = (/* @__PURE__ */ new Date()).toISOString();
+    const contactSourceLabel = formSource === "landing_page" ? "Website \u2014 Bookkeeping Offer" : "Website \u2014 Contact Us";
+    let contactId = 0;
+    let created = false;
+    let attributionPreserved = false;
+    let companyId = null;
+    db.exec("BEGIN IMMEDIATE;");
+    try {
+      if (businessName) {
+        const existingCo = db.prepare("SELECT id FROM companies WHERE LOWER(name) = LOWER(?)").get(businessName);
+        if (existingCo) {
+          companyId = existingCo.id;
+        } else {
+          const emailDomain = normalizedEmail.split("@")[1] ?? "";
+          const companyDomain = FREE_EMAIL_DOMAINS2.has(emailDomain) ? "" : emailDomain;
+          const industry = clientType === "Accounting Firm" ? "Accounting & Tax Advisory" : "Accounting & Finance";
+          const coRes = db.prepare(
+            `INSERT INTO companies (name, domain, industry, lifecycle_stage, owner_id, created_at, updated_at)
+               VALUES (?, ?, ?, 'lead', 1, ?, ?)`
+          ).run(businessName, companyDomain, industry, now, now);
+          companyId = Number(coRes.lastInsertRowid);
+        }
+      }
+      const existingContact = db.prepare("SELECT id FROM contacts WHERE LOWER(email) = ?").get(normalizedEmail);
+      if (existingContact) {
+        contactId = existingContact.id;
+        db.prepare(
+          `UPDATE contacts
+           SET first_name = COALESCE(NULLIF(first_name, ''), ?),
+               last_name = COALESCE(NULLIF(last_name, ''), ?),
+               phone = COALESCE(NULLIF(?, ''), phone),
+               company_id = COALESCE(?, company_id),
+               client_type = COALESCE(?, client_type),
+               books_behind = COALESCE(?, books_behind),
+               current_software = COALESCE(?, current_software),
+               primary_service = COALESCE(?, primary_service),
+               help_message = COALESCE(?, help_message),
+               consent = 1,
+               consent_at = COALESCE(consent_at, ?),
+               updated_at = ?
+           WHERE id = ?`
+        ).run(
+          firstName,
+          lastName,
+          phone,
+          companyId,
+          clientType,
+          booksBehind,
+          currentSoftware,
+          primaryService,
+          helpMessage,
+          now,
+          now,
+          contactId
+        );
+      } else {
+        const ctRes = db.prepare(
+          `INSERT INTO contacts
+              (first_name, last_name, email, phone, job_title, lifecycle_stage, lead_status, source,
+               company_id, owner_id, client_type, books_behind, current_software, primary_service,
+               help_message, consent, consent_at, created_at, updated_at)
+             VALUES (?, ?, ?, ?, '', 'lead', 'new', ?, ?, 1, ?, ?, ?, ?, ?, 1, ?, ?, ?)`
+        ).run(
+          firstName,
+          lastName,
+          normalizedEmail,
+          phone,
+          contactSourceLabel,
+          companyId,
+          clientType,
+          booksBehind,
+          currentSoftware,
+          primaryService,
+          helpMessage,
+          now,
+          now,
+          now
+        );
+        contactId = Number(ctRes.lastInsertRowid);
+        created = true;
+      }
+      const existingAttr = db.prepare("SELECT id FROM contact_attributions WHERE contact_id = ?").get(contactId);
+      if (existingAttr) {
+        attributionPreserved = true;
+      } else {
+        db.prepare(
+          `INSERT INTO contact_attributions
+            (contact_id, form_source, lead_type, traffic_source, utm_source, utm_medium, utm_campaign,
+             utm_content, utm_term, gclid, fbclid, landing_url, referrer, first_touched_at, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ).run(
+          contactId,
+          classified.form_source,
+          classified.lead_type,
+          classified.traffic_source,
+          classified.utm_source,
+          classified.utm_medium,
+          classified.utm_campaign,
+          classified.utm_content,
+          classified.utm_term,
+          classified.gclid,
+          classified.fbclid,
+          classified.landing_url,
+          classified.referrer,
+          classified.first_touched_at ?? now,
+          now,
+          now
+        );
+      }
+      const detailParts = [
+        `Form: ${formSource}`,
+        `Classification: ${classified.lead_type} / ${classified.traffic_source}`
+      ];
+      if (booksBehind) detailParts.push(`Books behind: ${booksBehind}`);
+      if (clientType) detailParts.push(`I am a: ${clientType}`);
+      if (currentSoftware) detailParts.push(`Current software: ${currentSoftware}`);
+      if (primaryService) detailParts.push(`Primary service: ${primaryService}`);
+      if (helpMessage) detailParts.push(`Notes: ${helpMessage}`);
+      db.prepare(
+        `INSERT INTO activities (type, subject, body, contact_id, company_id, owner_id, created_at)
+         VALUES ('note', ?, ?, ?, ?, 1, ?)`
+      ).run(
+        `Website Form Submitted: ${formSource === "landing_page" ? "Bookkeeping Offer" : "Contact Us"}`,
+        detailParts.join(" \xB7 "),
+        contactId,
+        companyId,
+        now
+      );
+      db.exec("COMMIT;");
+    } catch (err) {
+      try {
+        db.exec("ROLLBACK;");
+      } catch {
+      }
+      res.status(400).json({
+        error: err instanceof Error ? err.message : "Failed to save website form submission"
+      });
+      return;
+    }
+    const contact = db.prepare(
+      `SELECT c.*,
+                co.name as company_name,
+                o.name as owner_name,
+                o.avatar_color as owner_color,
+                ca.lead_type as lead_type,
+                ca.traffic_source as traffic_source,
+                ca.form_source as form_source
+         FROM contacts c
+         LEFT JOIN companies co ON co.id = c.company_id
+         LEFT JOIN owners o ON o.id = c.owner_id
+         LEFT JOIN contact_attributions ca ON ca.contact_id = c.id
+         WHERE c.id = ?`
+    ).get(contactId);
+    const attribution = db.prepare("SELECT * FROM contact_attributions WHERE contact_id = ?").get(contactId);
+    if (created) {
+      dispatchOutboundWebhooks(
+        db,
+        "contact.created",
+        {
+          id: contactId,
+          email: normalizedEmail,
+          form_source: formSource,
+          lead_type: attribution?.lead_type ?? classified.lead_type,
+          traffic_source: attribution?.traffic_source ?? classified.traffic_source
+        },
+        `Website lead (${formSource}): ${normalizedEmail}`
+      );
+    }
+    logAudit(db, {
+      actorName: `Website (${formSource})`,
+      action: "website_form.submitted",
+      resourceType: "contact",
+      resourceId: contactId,
+      details: `${created ? "Created" : "Matched"} ${normalizedEmail} (${attribution?.lead_type ?? classified.lead_type} / ${attribution?.traffic_source ?? classified.traffic_source})`,
+      ipAddress: req.ip || ""
+    });
+    const response = {
+      submitted: true,
+      created,
+      contactId,
+      contact,
+      attribution: attribution ?? null,
+      attributionPreserved
+    };
+    res.status(created ? 201 : 200).json(response);
+  });
+  return router;
+}
+
 // server/index.ts
 function createApp(dbPath) {
   const db = createDatabase(dbPath);
   seedDatabase(db, false);
-  const app = express6();
+  const app = express7();
   app.set("etag", false);
   app.use(securityHeadersMiddleware);
   app.use(cors({ origin: true, credentials: true }));
-  app.use(express6.json({ limit: "2mb" }));
+  app.use(express7.json({ limit: "2mb" }));
   app.use("/api", (_req, res, next) => {
     res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
     res.setHeader("Pragma", "no-cache");
@@ -6102,10 +6919,11 @@ function createApp(dbPath) {
   app.use("/api", createLeadGenRouter(db));
   app.use("/api", createImportRouter(db));
   app.use("/api", createGrowthRouter(db));
+  app.use("/api", createWebsiteIntakeRouter(db));
   app.use("/api", createApiRouter(db));
   const distDir = path2.resolve(process.cwd(), "dist");
   if (fs2.existsSync(distDir)) {
-    app.use(express6.static(distDir));
+    app.use(express7.static(distDir));
     app.get(/^(?!\/api).*/, (_req, res) => {
       res.sendFile(path2.join(distDir, "index.html"));
     });

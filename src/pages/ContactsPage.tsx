@@ -5,10 +5,16 @@ import { api } from '../api.ts'
 import type { DrawerTarget } from '../components/RecordDrawer.tsx'
 import {
   formatRelativeTime,
+  formSourceBadgeClass,
+  formSourceLabel,
   initials,
+  leadTypeBadgeClass,
+  leadTypeLabel,
   LIFECYCLE_STAGES,
   lifecycleBadgeClass,
   lifecycleLabel,
+  trafficSourceBadgeClass,
+  trafficSourceLabel,
 } from '../utils.ts'
 
 interface ContactsPageProps {
@@ -33,6 +39,9 @@ export function ContactsPage({
   const [contacts, setContacts] = useState<Contact[]>([])
   const [search, setSearch] = useState('')
   const [lifecycle, setLifecycle] = useState('all')
+  const [leadType, setLeadType] = useState('all')
+  const [trafficSource, setTrafficSource] = useState('all')
+  const [formSource, setFormSource] = useState('all')
   const [hotOnly, setHotOnly] = useState(false)
   const [loading, setLoading] = useState(true)
 
@@ -44,6 +53,9 @@ export function ContactsPage({
           search,
           lifecycle,
           minScore: hotOnly ? 70 : undefined,
+          leadType,
+          trafficSource,
+          formSource,
         })
         if (active) setContacts(rows)
       } catch (err) {
@@ -55,7 +67,7 @@ export function ContactsPage({
     return () => {
       active = false
     }
-  }, [search, lifecycle, hotOnly, refreshKey])
+  }, [search, lifecycle, leadType, trafficSource, formSource, hotOnly, refreshKey])
 
   return (
     <div>
@@ -97,8 +109,8 @@ export function ContactsPage({
       </div>
 
       <div className="card">
-        <div className="toolbar">
-          <div className="toolbar-left">
+        <div className="toolbar" style={{ flexWrap: 'wrap', gap: 10 }}>
+          <div className="toolbar-left" style={{ flexWrap: 'wrap', gap: 8 }}>
             <div className="search-input-wrap">
               <Search size={15} />
               <input
@@ -112,6 +124,7 @@ export function ContactsPage({
 
             <select
               id="select-contact-lifecycle"
+              aria-label="Filter by Lifecycle Stage"
               className="select compact"
               value={lifecycle}
               onChange={(e) => setLifecycle(e.target.value)}
@@ -122,6 +135,43 @@ export function ContactsPage({
                   {lifecycleLabel(st)}
                 </option>
               ))}
+            </select>
+
+            <select
+              id="select-contact-lead-type"
+              aria-label="Filter by Lead Type"
+              className="select compact"
+              value={leadType}
+              onChange={(e) => setLeadType(e.target.value)}
+            >
+              <option value="all">All Lead Types (Paid / Organic)</option>
+              <option value="paid">Paid</option>
+              <option value="organic">Organic</option>
+            </select>
+
+            <select
+              id="select-contact-traffic-source"
+              aria-label="Filter by Traffic Source"
+              className="select compact"
+              value={trafficSource}
+              onChange={(e) => setTrafficSource(e.target.value)}
+            >
+              <option value="all">All Traffic Sources</option>
+              <option value="google">Google</option>
+              <option value="meta">Meta</option>
+              <option value="direct/other">Direct / Other</option>
+            </select>
+
+            <select
+              id="select-contact-form-source"
+              aria-label="Filter by Form Source"
+              className="select compact"
+              value={formSource}
+              onChange={(e) => setFormSource(e.target.value)}
+            >
+              <option value="all">All Form Sources</option>
+              <option value="landing_page">Landing Page</option>
+              <option value="contact_page">Contact Page</option>
             </select>
 
             <button
@@ -145,6 +195,9 @@ export function ContactsPage({
                 <th>Lead Score</th>
                 <th>Lifecycle Stage</th>
                 <th>Lead Status</th>
+                <th>Lead Type</th>
+                <th>Traffic Source</th>
+                <th>Form Source</th>
                 <th>Owner</th>
                 <th>Source</th>
                 <th>Updated</th>
@@ -153,19 +206,20 @@ export function ContactsPage({
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={8} className="empty-state">
+                  <td colSpan={11} className="empty-state">
                     Loading contacts...
                   </td>
                 </tr>
               ) : contacts.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="empty-state">
+                  <td colSpan={11} className="empty-state">
                     No contacts match your current filters.
                   </td>
                 </tr>
               ) : (
                 contacts.map((c) => {
                   const badge = scoreBadge(c.lead_score ?? 25)
+                  const displayName = [c.first_name, c.last_name].filter(Boolean).join(' ')
                   return (
                     <tr
                       key={c.id}
@@ -177,12 +231,10 @@ export function ContactsPage({
                             className="avatar-circle"
                             style={{ background: c.owner_color || '#0091ae' }}
                           >
-                            {initials(`${c.first_name} ${c.last_name}`)}
+                            {initials(displayName)}
                           </div>
                           <div>
-                            <div className="record-link">
-                              {c.first_name} {c.last_name}
-                            </div>
+                            <div className="record-link">{displayName}</div>
                             <div className="sub-text">
                               {c.job_title ? `${c.job_title} · ` : ''}
                               {c.email}
@@ -202,6 +254,21 @@ export function ContactsPage({
                       <td>
                         <span className="badge badge-neutral">
                           {c.lead_status.replace('_', ' ')}
+                        </span>
+                      </td>
+                      <td>
+                        <span className={`badge ${leadTypeBadgeClass(c.lead_type)}`}>
+                          {leadTypeLabel(c.lead_type)}
+                        </span>
+                      </td>
+                      <td>
+                        <span className={`badge ${trafficSourceBadgeClass(c.traffic_source)}`}>
+                          {trafficSourceLabel(c.traffic_source)}
+                        </span>
+                      </td>
+                      <td>
+                        <span className={`badge ${formSourceBadgeClass(c.form_source)}`}>
+                          {formSourceLabel(c.form_source)}
                         </span>
                       </td>
                       <td>{c.owner_name || 'Unassigned'}</td>

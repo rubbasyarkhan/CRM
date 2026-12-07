@@ -1,7 +1,21 @@
 import assert from 'node:assert/strict'
 import type { AddressInfo } from 'node:net'
 import { after, before, describe, it } from 'node:test'
+import { DatabaseSync } from 'node:sqlite'
 import { createApp } from '../server/index.ts'
+import { classifyLeadAttribution } from '../server/leadAttribution.ts'
+import { getAppliedMigrations, rollbackMigration, runMigrations } from '../server/migrations.ts'
+import {
+  CURRENT_SOFTWARE_OPTIONS,
+  PRIMARY_SERVICE_OPTIONS,
+} from '../shared/leadTrackingConstants.ts'
+import {
+  ATTRIBUTION_COOKIE_MAX_AGE_SECONDS,
+  ATTRIBUTION_COOKIE_TTL_MS,
+  captureFirstTouchAttribution,
+  getAttributionForSubmission,
+  readFirstTouchCookie,
+} from '../src/utils/leadTracking.ts'
 
 describe('PulseCRM API End-to-End Integration Tests', () => {
   let baseUrl = ''
@@ -756,5 +770,547 @@ describe('PulseCRM API End-to-End Integration Tests', () => {
         `Expected native integration ${expectedSlug} to be registered`
       )
     }
+  })
+
+  it('persists first-touch cookie for 30 days without overwriting across navigation or new campaigns', () => {
+    const startMs = Date.UTC(2026, 11, 1, 10, 0, 0)
+    let savedCookieHeader = ''
+
+    const firstVisit = captureFirstTouchAttribution({
+      url: 'https://outsourceaccountants.com/bookkeeping-offer/?gclid=clk_123&utm_source=google&utm_medium=cpc&utm_campaign=q4_bookkeeping&utm_content=hero_a&utm_term=catchup',
+      referrer: 'https://www.google.com/',
+      cookieString: '',
+      nowMs: startMs,
+      isHttps: true,
+      writeCookie: (hdr) => {
+        savedCookieHeader = hdr
+      },
+    })
+
+    assert.ok(savedCookieHeader.includes(`Max-Age=${ATTRIBUTION_COOKIE_MAX_AGE_SECONDS}`))
+    assert.ok(savedCookieHeader.includes('SameSite=Lax'))
+    assert.ok(savedCookieHeader.includes('Secure'))
+    assert.equal(firstVisit.gclid, 'clk_123')
+    assert.equal(firstVisit.utm_source, 'google')
+    assert.equal(firstVisit.utm_medium, 'cpc')
+    assert.equal(firstVisit.referrer, 'https://www.google.com/')
+
+    const cookiePair = savedCookieHeader.split(';')[0]
+
+    // Visitor navigates from landing page to /contact/ and later returns via Meta ad within 30 days
+    const onContactNav = getAttributionForSubmission({
+      url: 'https://outsourceaccountants.com/contact/',
+      referrer: 'https://outsourceaccountants.com/bookkeeping-offer/',
+      cookieString: cookiePair,
+      nowMs: startMs + 60 * 60 * 1000,
+    })
+    assert.equal(onContactNav.gclid, 'clk_123')
+    assert.equal(onContactNav.utm_source, 'google')
+    assert.equal(
+      onContactNav.landing_url,
+      'https://outsourceaccountants.com/bookkeeping-offer/?gclid=clk_123&utm_source=google&utm_medium=cpc&utm_campaign=q4_bookkeeping&utm_content=hero_a&utm_term=catchup'
+    )
+
+    const onReturnPaidMeta = captureFirstTouchAttribution({
+      url: 'https://outsourceaccountants.com/contact/?fbclid=fb_999&utm_source=facebook&utm_medium=paid_social',
+      referrer: 'https://www.facebook.com/',
+      cookieString: cookiePair,
+      nowMs: startMs + 5 * 24 * 60 * 60 * 1000,
+    })
+    assert.equal(onReturnPaidMeta.gclid, 'clk_123')
+    assert.equal(onReturnPaidMeta.fbclid, null)
+    assert.equal(onReturnPaidMeta.utm_source, 'google')
+
+    // Cookie expires after 30 days so fresh touch can be captured
+    const afterExpiry = readFirstTouchCookie(cookiePair, startMs + ATTRIBUTION_COOKIE_TTL_MS + 1000)
+    assert.equal(afterExpiry, null)
+  })
+
+  it('applies attribution classification priority accurately across Google Paid, Meta Paid, Organic Referrers, and Defaults', () => {
+    const g1 = classifyLeadAttribution('landing_page', { gclid: 'x' })
+    assert.equal(g1.lead_type, 'paid')
+    assert.equal(g1.traffic_source, 'google')
+
+    const g2 = classifyLeadAttribution('contact_page', {
+      utm_source: 'google',
+      utm_medium: 'CPC',
+    })
+    assert.equal(g2.lead_type, 'paid')
+    assert.equal(g2.traffic_source, 'google')
+
+    const m1 = classifyLeadAttribution('landing_page', { fbclid: 'fb_1' })
+    assert.equal(m1.lead_type, 'paid')
+    assert.equal(m1.traffic_source, 'meta')
+
+    for (const src of ['facebook', 'fb', 'instagram', 'ig', 'meta']) {
+      const m = classifyLeadAttribution('contact_page', {
+        utm_source: src,
+        utm_medium: 'paid_social',
+      })
+      assert.equal(m.lead_type, 'paid')
+      assert.equal(m.traffic_source, 'meta')
+    }
+
+    const orgGoogleRef = classifyLeadAttribution('landing_page', {
+      referrer: 'https://www.google.com/search?q=outsource+bookkeeping',
+      landing_url: 'https://outsourceaccountants.com/bookkeeping-offer/',
+    })
+    assert.equal(orgGoogleRef.lead_type, 'organic')
+    assert.equal(orgGoogleRef.traffic_source, 'google')
+
+    const orgMetaRef = classifyLeadAttribution('contact_page', {
+      referrer: 'https://l.instagram.com/',
+      landing_url: 'https://outsourceaccountants.com/contact/',
+    })
+    assert.equal(orgMetaRef.lead_type, 'organic')
+    assert.equal(orgMetaRef.traffic_source, 'meta')
+
+    const orgOtherRef = classifyLeadAttribution('contact_page', {
+      referrer: 'https://www.bing.com/search?q=accounting',
+      landing_url: 'https://outsourceaccountants.com/contact/',
+    })
+    assert.equal(orgOtherRef.lead_type, 'organic')
+    assert.equal(orgOtherRef.traffic_source, 'direct/other')
+
+    const defLanding = classifyLeadAttribution('landing_page', {})
+    assert.equal(defLanding.lead_type, 'paid')
+    assert.equal(defLanding.traffic_source, 'direct/other')
+
+    const defContact = classifyLeadAttribution('contact_page', {})
+    assert.equal(defContact.lead_type, 'organic')
+    assert.equal(defContact.traffic_source, 'direct/other')
+  })
+
+  it('passes Required Attribution Scenarios Test 1-4, Contacts Filters, Detail Separation, and Cascade Delete', async () => {
+    // Test 1: Google Paid Landing Page (/bookkeeping-offer/?gclid=x&utm_source=google&utm_medium=cpc)
+    let lpCookie = ''
+    const t1Attr = getAttributionForSubmission({
+      url: 'https://outsourceaccountants.com/bookkeeping-offer/?gclid=x&utm_source=google&utm_medium=cpc',
+      referrer: '',
+      cookieString: '',
+      writeCookie: (hdr) => {
+        lpCookie = hdr.split(';')[0]
+      },
+    })
+    assert.ok(lpCookie.includes('oa_first_touch_attribution='))
+
+    const t1 = await apiJson<{
+      submitted: boolean
+      created: boolean
+      contactId: number
+      contact: { first_name: string; last_name: string; books_behind: string; consent: number }
+      attribution: {
+        form_source: string
+        lead_type: string
+        traffic_source: string
+        gclid: string | null
+        utm_source: string | null
+        utm_medium: string | null
+      }
+    }>('/api/intake/website-form', {
+      method: 'POST',
+      body: JSON.stringify({
+        form_source: 'landing_page',
+        first_name: 'Oliver',
+        email: 'oliver.googlepaid@example.com',
+        books_behind: 'Yes',
+        phone: '+1 555-201-1001',
+        consent: true,
+        attribution: t1Attr,
+      }),
+    })
+    assert.equal(t1.status, 201)
+    assert.equal(t1.data.contact.last_name, '')
+    assert.equal(t1.data.contact.books_behind, 'Yes')
+    assert.equal(t1.data.contact.consent, 1)
+    assert.equal(t1.data.attribution.form_source, 'landing_page')
+    assert.equal(t1.data.attribution.lead_type, 'paid')
+    assert.equal(t1.data.attribution.traffic_source, 'google')
+    assert.equal(t1.data.attribution.gclid, 'x')
+    assert.equal(t1.data.attribution.utm_source, 'google')
+    assert.equal(t1.data.attribution.utm_medium, 'cpc')
+
+    // Test 2: Meta Paid Landing Page (/bookkeeping-offer/?fbclid=x&utm_source=facebook)
+    const t2Attr = getAttributionForSubmission({
+      url: 'https://outsourceaccountants.com/bookkeeping-offer/?fbclid=x&utm_source=facebook',
+      referrer: '',
+      cookieString: '',
+    })
+    const t2 = await apiJson<{
+      contactId: number
+      attribution: {
+        form_source: string
+        lead_type: string
+        traffic_source: string
+        fbclid: string | null
+        utm_source: string | null
+      }
+    }>('/api/intake/website-form', {
+      method: 'POST',
+      body: JSON.stringify({
+        form_source: 'landing_page',
+        first_name: 'Sonia',
+        email: 'sonia.metapaid@example.com',
+        business_name: 'Sonia Bakery LLC',
+        books_behind: 'No',
+        phone: '+1 555-202-2002',
+        consent: true,
+        attribution: t2Attr,
+      }),
+    })
+    assert.equal(t2.status, 201)
+    assert.equal(t2.data.attribution.form_source, 'landing_page')
+    assert.equal(t2.data.attribution.lead_type, 'paid')
+    assert.equal(t2.data.attribution.traffic_source, 'meta')
+    assert.equal(t2.data.attribution.fbclid, 'x')
+    assert.equal(t2.data.attribution.utm_source, 'facebook')
+
+    // Test 3: Direct Contact Form (/contact/ without ad params or external referrer)
+    const t3Attr = getAttributionForSubmission({
+      url: 'https://outsourceaccountants.com/contact/',
+      referrer: '',
+      cookieString: '',
+    })
+    const t3 = await apiJson<{
+      contactId: number
+      contact: {
+        first_name: string
+        last_name: string
+        client_type: string
+        current_software: string
+        primary_service: string
+        help_message: string
+      }
+      attribution: { form_source: string; lead_type: string; traffic_source: string }
+    }>('/api/intake/website-form', {
+      method: 'POST',
+      body: JSON.stringify({
+        form_source: 'contact_page',
+        client_type: 'Business Owner',
+        full_name: 'Maya Patel Green',
+        work_email: 'maya.direct@example.com',
+        business_name: 'Green Horizon Dental',
+        phone: '+1 555-203-3003',
+        current_software: 'QuickBooks Online',
+        primary_service: 'Monthly bookkeeping',
+        help_message: 'Need ongoing monthly close by the 10th.',
+        consent: true,
+        attribution: t3Attr,
+      }),
+    })
+    assert.equal(t3.status, 201)
+    assert.equal(t3.data.contact.first_name, 'Maya')
+    assert.equal(t3.data.contact.last_name, 'Patel Green')
+    assert.equal(t3.data.contact.client_type, 'Business Owner')
+    assert.equal(t3.data.contact.current_software, 'QuickBooks Online')
+    assert.equal(t3.data.contact.primary_service, 'Monthly bookkeeping')
+    assert.equal(t3.data.attribution.form_source, 'contact_page')
+    assert.equal(t3.data.attribution.lead_type, 'organic')
+    assert.equal(t3.data.attribution.traffic_source, 'direct/other')
+
+    // Test 4: Paid Ad Click Followed by Navigation to /contact/ & Submit Contact Form
+    let t4Cookie = ''
+    captureFirstTouchAttribution({
+      url: 'https://outsourceaccountants.com/bookkeeping-offer/?gclid=g_cross_4&utm_source=google&utm_medium=cpc&utm_campaign=cpa_brand&utm_content=rsa_1&utm_term=bookkeeping_services',
+      referrer: 'https://www.google.com/',
+      cookieString: '',
+      writeCookie: (hdr) => {
+        t4Cookie = hdr.split(';')[0]
+      },
+    })
+    const t4Attr = getAttributionForSubmission({
+      url: 'https://outsourceaccountants.com/contact/',
+      referrer: 'https://outsourceaccountants.com/bookkeeping-offer/',
+      cookieString: t4Cookie,
+    })
+    const t4 = await apiJson<{
+      contactId: number
+      attribution: {
+        form_source: string
+        lead_type: string
+        traffic_source: string
+        gclid: string | null
+        utm_source: string | null
+        utm_medium: string | null
+        utm_campaign: string | null
+        utm_content: string | null
+        utm_term: string | null
+        landing_url: string | null
+      }
+    }>('/api/intake/website-form', {
+      method: 'POST',
+      body: JSON.stringify({
+        form_source: 'contact_page',
+        client_type: 'Accounting Firm',
+        full_name: 'Devon CPA',
+        work_email: 'devon.crossnav@example.com',
+        phone: '+1 555-204-4004',
+        current_software: 'Xero',
+        primary_service: 'White-label accounting',
+        consent: true,
+        attribution: t4Attr,
+      }),
+    })
+    assert.equal(t4.status, 201)
+    assert.equal(t4.data.attribution.form_source, 'contact_page')
+    assert.equal(t4.data.attribution.lead_type, 'paid')
+    assert.equal(t4.data.attribution.traffic_source, 'google')
+    assert.equal(t4.data.attribution.gclid, 'g_cross_4')
+    assert.equal(t4.data.attribution.utm_source, 'google')
+    assert.equal(t4.data.attribution.utm_medium, 'cpc')
+    assert.equal(t4.data.attribution.utm_campaign, 'cpa_brand')
+    assert.equal(t4.data.attribution.utm_content, 'rsa_1')
+    assert.equal(t4.data.attribution.utm_term, 'bookkeeping_services')
+    assert.ok(t4.data.attribution.landing_url?.includes('/bookkeeping-offer/'))
+
+    // Contacts list filters (leadType, trafficSource, formSource) & Detail separation
+    const paidGoogleContactPage = await apiJson<
+      Array<{ id: number; email: string; lead_type: string; traffic_source: string; form_source: string }>
+    >('/api/contacts?leadType=paid&trafficSource=google&formSource=contact_page')
+    assert.equal(paidGoogleContactPage.status, 200)
+    assert.ok(paidGoogleContactPage.data.some((c) => c.id === t4.data.contactId))
+
+    const detail4 = await apiJson<{
+      record: { id: number; client_type: string; title?: unknown }
+      attribution: { form_source: string; lead_type: string; traffic_source: string; gclid: string }
+    }>(`/api/contacts/${t4.data.contactId}`)
+    assert.equal(detail4.status, 200)
+    assert.equal(detail4.data.record.client_type, 'Accounting Firm')
+    assert.equal('title' in detail4.data.record, false)
+    assert.equal(detail4.data.attribution.gclid, 'g_cross_4')
+
+    const csvRes = await fetch(`${baseUrl}/api/contacts/export.csv`)
+    const csvText = await csvRes.text()
+    assert.ok(csvText.includes('lead_type,traffic_source,form_source'))
+    assert.ok(csvText.includes('devon.crossnav@example.com'))
+
+    // Duplicate email re-submission must preserve first-touch attribution
+    const dupRes = await apiJson<{
+      created: boolean
+      attributionPreserved: boolean
+      attribution: { lead_type: string; traffic_source: string; gclid: string }
+    }>('/api/intake/website-form', {
+      method: 'POST',
+      body: JSON.stringify({
+        form_source: 'contact_page',
+        client_type: 'Business Owner',
+        full_name: 'Oliver Repeat',
+        work_email: 'oliver.googlepaid@example.com',
+        phone: '+1 555-201-1001',
+        consent: true,
+        attribution: { fbclid: 'later_meta_click', utm_source: 'facebook', utm_medium: 'paid_social' },
+      }),
+    })
+    assert.equal(dupRes.status, 200)
+    assert.equal(dupRes.data.created, false)
+    assert.equal(dupRes.data.attributionPreserved, true)
+    assert.equal(dupRes.data.attribution.traffic_source, 'google')
+    assert.equal(dupRes.data.attribution.gclid, 'x')
+
+    // Clean up test contacts and verify FK cascade delete works cleanly
+    for (const id of [t1.data.contactId, t2.data.contactId, t3.data.contactId, t4.data.contactId]) {
+      const del = await apiJson<{ deleted: boolean }>(`/api/contacts/${id}`, { method: 'DELETE' })
+      assert.equal(del.status, 200)
+      assert.equal(del.data.deleted, true)
+    }
+  })
+
+  it('enforces validation, consent, honeypot rejection, exact dropdowns, and forbids any title field on website intake', async () => {
+    // Reject title field explicitly
+    const withTitle = await apiJson<{ error: string }>('/api/intake/website-form', {
+      method: 'POST',
+      body: JSON.stringify({
+        form_source: 'landing_page',
+        first_name: 'Bad',
+        title: 'CEO',
+        email: 'bad.title@example.com',
+        books_behind: 'Yes',
+        phone: '+1 555-300-0001',
+        consent: true,
+      }),
+    })
+    assert.equal(withTitle.status, 400)
+
+    // Reject unexpected field
+    const unexpected = await apiJson<{ error: string }>('/api/intake/website-form', {
+      method: 'POST',
+      body: JSON.stringify({
+        form_source: 'landing_page',
+        first_name: 'Unexpected',
+        email: 'bad.extra@example.com',
+        books_behind: 'Yes',
+        phone: '+1 555-300-0002',
+        consent: true,
+        random_injected: 'hack',
+      }),
+    })
+    assert.equal(unexpected.status, 400)
+
+    // Reject missing consent
+    const noConsent = await apiJson<{ error: string }>('/api/intake/website-form', {
+      method: 'POST',
+      body: JSON.stringify({
+        form_source: 'landing_page',
+        first_name: 'NoConsent',
+        email: 'noconsent@example.com',
+        books_behind: 'Yes',
+        phone: '+1 555-300-0003',
+        consent: false,
+      }),
+    })
+    assert.equal(noConsent.status, 400)
+
+    // Reject invalid dropdown values
+    const badSoftware = await apiJson<{ error: string }>('/api/intake/website-form', {
+      method: 'POST',
+      body: JSON.stringify({
+        form_source: 'contact_page',
+        client_type: 'Business Owner',
+        full_name: 'Bad Software',
+        work_email: 'bad.soft@example.com',
+        phone: '+1 555-300-0004',
+        current_software: 'InvalidLedger99',
+        consent: true,
+      }),
+    })
+    assert.equal(badSoftware.status, 400)
+
+    // Ignore honeypot submission without creating a contact
+    const honeypotRes = await apiJson<{ submitted: boolean; accepted: boolean; ignored: boolean }>(
+      '/api/intake/website-form',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          form_source: 'landing_page',
+          first_name: 'Bot',
+          email: 'spambot.trap@example.com',
+          books_behind: 'Yes',
+          phone: '+1 555-300-0005',
+          consent: true,
+          honeypot: 'http://spam.example',
+        }),
+      }
+    )
+    assert.equal(honeypotRes.status, 200)
+    assert.equal(honeypotRes.data.ignored, true)
+    assert.equal(honeypotRes.data.submitted, false)
+    const botCheck = await apiJson<Array<{ email: string }>>(
+      '/api/contacts?search=spambot.trap@example.com'
+    )
+    assert.equal(botCheck.data.length, 0)
+
+    // Verify every single valid Current Software & Primary Service dropdown option works
+    const createdIds: number[] = []
+    for (let idx = 0; idx < CURRENT_SOFTWARE_OPTIONS.length; idx++) {
+      const sw = CURRENT_SOFTWARE_OPTIONS[idx]
+      const svc = PRIMARY_SERVICE_OPTIONS[idx % PRIMARY_SERVICE_OPTIONS.length]
+      const okRes = await apiJson<{ contactId: number }>('/api/intake/website-form', {
+        method: 'POST',
+        body: JSON.stringify({
+          form_source: 'contact_page',
+          client_type: idx % 2 === 0 ? 'Business Owner' : 'Accounting Firm',
+          full_name: `Dropdown Tester ${idx}`,
+          work_email: `dropdown.${idx}@example.com`,
+          phone: `+1 555-310-000${idx}`,
+          current_software: sw,
+          primary_service: svc,
+          consent: true,
+        }),
+      })
+      assert.equal(okRes.status, 201)
+      createdIds.push(okRes.data.contactId)
+    }
+
+    // Ensure /api/intake/website-form works publicly even when strict auth enforcement is enabled
+    const adminLogin = await fetch(`${baseUrl}/api/auth/demo-login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ownerId: 1 }),
+    })
+    const adminCookie = adminLogin.headers.get('set-cookie')?.split(';')[0] ?? ''
+    await fetch(`${baseUrl}/api/security/settings`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      body: JSON.stringify({ enforceAuth: true }),
+    })
+
+    const publicWhileAuthEnabled = await apiJson<{ submitted: boolean; contactId: number }>(
+      '/api/intake/website-form',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          form_source: 'landing_page',
+          first_name: 'PublicAccess',
+          email: 'public.enforced@example.com',
+          books_behind: 'No',
+          phone: '+1 555-399-9999',
+          consent: true,
+        }),
+      }
+    )
+    assert.equal(publicWhileAuthEnabled.status, 201)
+    createdIds.push(publicWhileAuthEnabled.data.contactId)
+
+    // Restore enforceAuth = false and remove test contacts
+    await fetch(`${baseUrl}/api/security/settings`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      body: JSON.stringify({ enforceAuth: false }),
+    })
+    for (const id of createdIds) {
+      await apiJson(`/api/contacts/${id}`, { method: 'DELETE' })
+    }
+  })
+
+  it('runs and reverses migration 001_lead_source_tracking safely without losing pre-existing contacts', () => {
+    const migDb = new DatabaseSync(':memory:')
+    migDb.exec(`
+      CREATE TABLE contacts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        first_name TEXT NOT NULL,
+        last_name TEXT NOT NULL,
+        email TEXT NOT NULL UNIQUE,
+        phone TEXT NOT NULL DEFAULT '',
+        job_title TEXT NOT NULL DEFAULT '',
+        lifecycle_stage TEXT NOT NULL DEFAULT 'lead',
+        lead_status TEXT NOT NULL DEFAULT 'new',
+        source TEXT NOT NULL DEFAULT 'Organic Search',
+        company_id INTEGER,
+        owner_id INTEGER,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      INSERT INTO contacts (first_name, last_name, email) VALUES ('Legacy', 'Client', 'legacy@example.com');
+    `)
+
+    const firstRun = runMigrations(migDb)
+    assert.deepEqual(firstRun, ['001_lead_source_tracking'])
+    assert.deepEqual(getAppliedMigrations(migDb), ['001_lead_source_tracking'])
+
+    // Verify existing contact preserved and attribution table exists
+    const legacyAfterUp = migDb
+      .prepare('SELECT first_name, email, consent FROM contacts WHERE email = ?')
+      .get('legacy@example.com') as { first_name: string; email: string; consent: number }
+    assert.equal(legacyAfterUp.first_name, 'Legacy')
+    assert.equal(legacyAfterUp.consent, 0)
+
+    const rolledBack = rollbackMigration(migDb, '001_lead_source_tracking')
+    assert.equal(rolledBack, true)
+    assert.deepEqual(getAppliedMigrations(migDb), [])
+
+    const tableExistsAfterDown = migDb
+      .prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name='contact_attributions'`)
+      .get()
+    assert.equal(tableExistsAfterDown, undefined)
+
+    const legacyAfterDown = migDb
+      .prepare('SELECT first_name, email FROM contacts WHERE email = ?')
+      .get('legacy@example.com') as { first_name: string; email: string }
+    assert.equal(legacyAfterDown.first_name, 'Legacy')
+
+    // Re-applying migration succeeds cleanly
+    const reapplied = runMigrations(migDb)
+    assert.deepEqual(reapplied, ['001_lead_source_tracking'])
+    migDb.close()
   })
 })

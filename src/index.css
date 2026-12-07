@@ -1549,4 +1549,119 @@ button {
   gap: 10px;
 }
 
+/* ==================== WEBSITE LEAD FORMS & ATTRIBUTION ==================== */
+.website-form-shell {
+  min-height: 100vh;
+  background: linear-gradient(180deg, #f4f7fa 0%, #eaf0f6 100%);
+  padding: 32px 20px 56px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.website-form-topbar {
+  width: 100%;
+  max-width: 680px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 20px;
+  flex-wrap: wrap;
+}
+
+.website-form-nav {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.website-form-card {
+  width: 100%;
+  max-width: 680px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-md);
+  overflow: hidden;
+}
+
+.website-form-header {
+  padding: 24px 28px;
+  background: var(--bg-rail);
+  color: #ffffff;
+  border-bottom: 3px solid var(--brand);
+}
+
+.website-form-header h1 {
+  color: #ffffff;
+  font-size: 22px;
+  margin-top: 6px;
+}
+
+.website-form-header p {
+  margin: 8px 0 0;
+  color: #cbd5e1;
+  font-size: 13.5px;
+}
+
+.website-form-body {
+  padding: 26px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.hp-field {
+  position: absolute;
+  left: -9999px;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.attribution-section {
+  border-color: #bfe5ed;
+  background: #fcfeff;
+  padding: 14px;
+}
+
+.attribution-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.attribution-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid #eef2f6;
+  font-size: 12px;
+}
+
+.attribution-row:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+.attribution-label {
+  color: var(--text-muted);
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.attribution-value {
+  color: var(--text-primary);
+  font-weight: 500;
+  text-align: right;
+  word-break: break-all;
+}
+
+
 

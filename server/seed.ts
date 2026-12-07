@@ -962,6 +962,7 @@ export function seedDatabase(db: DatabaseSync, force = false): void {
     DELETE FROM tasks;
     DELETE FROM tickets;
     DELETE FROM deals;
+    DELETE FROM contact_attributions;
     DELETE FROM contacts;
     DELETE FROM companies;
     DELETE FROM pipeline_stages;

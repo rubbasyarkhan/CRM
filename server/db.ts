@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { runMigrations } from './migrations.ts'
 
 export function createDatabase(dbPath?: string): DatabaseSync {
   const defaultPath = process.env.VERCEL
@@ -389,6 +390,8 @@ export function createDatabase(dbPath?: string): DatabaseSync {
   if (!colNames.has('rbac_role')) {
     db.exec(`ALTER TABLE owners ADD COLUMN rbac_role TEXT NOT NULL DEFAULT 'rep'`)
   }
+
+  runMigrations(db)
 
   return db
 }

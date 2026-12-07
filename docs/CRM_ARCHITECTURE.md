@@ -114,6 +114,7 @@ erDiagram
 14. `lead_forms` — No-code embeddable lead capture forms with auto-deal creation and Calendly redirect URLs.
 15. `sequences` & `sequence_enrollments` — Multi-step personalized outbound cadences with smart auto-stop on reply or Calendly booking.
 16. `products` & `quotes` — Product pricing catalog and multi-item client proposals that automatically close linked Deals Won when accepted.
+17. `contact_attributions` & `schema_migrations` — Reversible migrations (`server/migrations.ts`) and 1-to-1 first-touch website lead attribution separated from `contacts` (`form_source`, `lead_type`, `traffic_source`, `utm_*`, `gclid`, `fbclid`, `landing_url`, `referrer`, `first_touched_at`).
 
 ---
 
@@ -132,7 +133,7 @@ Base URL: `/api` (proxied automatically by Vite in development from `:5173` → 
 - `POST /api/admin/reset-demo` — Wipe and re-seed realistic demo workspace.
 
 ### CRM, Lead Gen & Revenue Objects
-- **Contacts & Bulk Import**: `GET /api/contacts` (supports `search`, `lifecycle`, `minScore` with live `0–100` `lead_score`), `GET /api/contacts/:id`, `POST /api/contacts`, `PATCH /api/contacts/:id`, `DELETE /api/contacts/:id`, `POST /api/contacts/import/preview`, `POST /api/contacts/import/commit`, `GET /api/contacts/export.csv`
+- **Contacts, Intake & Attribution**: `GET /api/contacts` (supports `search`, `lifecycle`, `minScore`, `leadType`, `trafficSource`, `formSource`), `GET /api/contacts/:id` (returns `record` separately from `attribution`), `POST /api/contacts`, `PATCH /api/contacts/:id`, `DELETE /api/contacts/:id`, `POST /api/intake/website-form` (public validated website intake for `/bookkeeping-offer/` and `/contact/` with server-side attribution & first-touch preservation), `POST /api/contacts/import/preview`, `POST /api/contacts/import/commit`, `GET /api/contacts/export.csv`
 - **Companies**: `GET /api/companies`, `GET /api/companies/:id`, `POST /api/companies`, `PATCH /api/companies/:id`, `DELETE /api/companies/:id`, `GET /api/companies/export.csv`
 - **Lead Forms**: `GET /api/forms`, `POST /api/forms`, `DELETE /api/forms/:id`, `GET /api/forms/public/:slug`, `POST /api/forms/public/:slug/submit`
 - **Outbound Sequences**: `GET /api/sequences`, `POST /api/sequences`, `POST /api/sequences/:id/enroll`, `POST /api/sequences/enrollments/:enrollmentId/advance`, `DELETE /api/sequences/:id`

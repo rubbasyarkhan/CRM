@@ -15,6 +15,7 @@ import {
   securityHeadersMiddleware,
 } from './security.ts'
 import { seedDatabase } from './seed.ts'
+import { createWebsiteIntakeRouter } from './websiteIntakeRoutes.ts'
 
 export function createApp(dbPath?: string) {
   const db = createDatabase(dbPath)
@@ -38,6 +39,7 @@ export function createApp(dbPath?: string) {
   app.use('/api', createLeadGenRouter(db))
   app.use('/api', createImportRouter(db))
   app.use('/api', createGrowthRouter(db))
+  app.use('/api', createWebsiteIntakeRouter(db))
   app.use('/api', createApiRouter(db))
 
   // Serve built frontend bundle when running in production mode

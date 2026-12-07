@@ -104,3 +104,42 @@ export const TICKET_STATUSES = [
   { key: 'waiting_contact', label: 'Waiting on Contact', color: '#d97706' },
   { key: 'closed', label: 'Closed', color: '#00a47c' },
 ] as const
+
+export function leadTypeLabel(leadType?: string | null): string {
+  if (leadType === 'paid') return 'Paid'
+  if (leadType === 'organic') return 'Organic'
+  return '—'
+}
+
+export function leadTypeBadgeClass(leadType?: string | null): string {
+  if (leadType === 'paid') return 'badge-coral'
+  if (leadType === 'organic') return 'badge-emerald'
+  return 'badge-neutral'
+}
+
+export function trafficSourceLabel(trafficSource?: string | null): string {
+  if (trafficSource === 'google') return 'Google'
+  if (trafficSource === 'meta') return 'Meta'
+  if (trafficSource === 'direct/other') return 'Direct / Other'
+  return '—'
+}
+
+export function trafficSourceBadgeClass(trafficSource?: string | null): string {
+  if (trafficSource === 'google') return 'badge-teal'
+  if (trafficSource === 'meta') return 'badge-indigo'
+  if (trafficSource === 'direct/other') return 'badge-neutral'
+  return 'badge-neutral'
+}
+
+export function formSourceLabel(formSource?: string | null): string {
+  if (formSource === 'landing_page') return 'Landing Page'
+  if (formSource === 'contact_page') return 'Contact Page'
+  return '—'
+}
+
+export function formSourceBadgeClass(formSource?: string | null): string {
+  if (formSource === 'landing_page') return 'badge-amber'
+  if (formSource === 'contact_page') return 'badge-teal'
+  return 'badge-neutral'
+}
+

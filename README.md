@@ -44,6 +44,11 @@ PulseCRM includes a pre-configured [vercel.json](vercel.json) and Node.js 22 Ser
 - All `/api/*` endpoints run as a Node 22 Serverless Function (`server/db.ts` automatically uses `/tmp/pulsecrm.sqlite` on Vercel with automatic schema creation and demo seeding).
 - Import `rubbasyarkhan/CRM` into Vercel or run `npx vercel --prod`.
 
+### Website Lead Source Tracking (`outsourceaccountants.com`)
+- Dedicated standalone tracked forms at `/bookkeeping-offer/` (`landing_page`) and `/contact/` (`contact_page`) submitting to `POST /api/intake/website-form`.
+- 30-day first-party cookie attribution tracker ([oa-lead-tracker.js](public/oa-lead-tracker.js) + [leadTracking.ts](src/utils/leadTracking.ts)) preserving first-touch `gclid`, `fbclid`, UTMs, landing URL, and referrer across navigation and submitting cross-domain to PulseCRM.
+- Separate `contact_attributions` table via reversible migrations ([migrations.ts](server/migrations.ts)), server-side priority classification ([leadAttribution.ts](server/leadAttribution.ts)), Contacts list attribution columns/filters, and separated Contact Detail attribution view.
+
 ---
 
 ## Scripts

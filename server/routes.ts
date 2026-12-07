@@ -5,6 +5,7 @@ import type {
   Campaign,
   Company,
   Contact,
+  ContactAttribution,
   DashboardData,
   Deal,
   Owner,
@@ -14,6 +15,12 @@ import type {
   Workflow,
   WorkflowRun,
 } from '../shared/types.ts'
+import {
+  BOOKS_BEHIND_OPTIONS,
+  CLIENT_TYPE_OPTIONS,
+  CURRENT_SOFTWARE_OPTIONS,
+  PRIMARY_SERVICE_OPTIONS,
+} from '../shared/leadTrackingConstants.ts'
 import { dispatchOutboundWebhooks } from './integrationsRoutes.ts'
 import { logAudit } from './security.ts'
 import { seedDatabase } from './seed.ts'
@@ -508,15 +515,36 @@ export function createApiRouter(db: DatabaseSync): express.Router {
       .prepare(
         `SELECT c.id, c.first_name, c.last_name, c.email, c.phone, c.job_title,
                 c.lifecycle_stage, c.lead_status, c.source,
-                COALESCE(co.name, '') as company, COALESCE(o.name, '') as owner, c.created_at
+                COALESCE(co.name, '') as company, COALESCE(o.name, '') as owner,
+                COALESCE(ca.lead_type, '') as lead_type,
+                COALESCE(ca.traffic_source, '') as traffic_source,
+                COALESCE(ca.form_source, '') as form_source,
+                c.created_at
          FROM contacts c
          LEFT JOIN companies co ON co.id = c.company_id
          LEFT JOIN owners o ON o.id = c.owner_id
+         LEFT JOIN contact_attributions ca ON ca.contact_id = c.id
          ORDER BY c.id ASC`
       )
       .all() as Array<Record<string, unknown>>
     const csv = toCsv(
-      ['id', 'first_name', 'last_name', 'email', 'phone', 'job_title', 'lifecycle_stage', 'lead_status', 'source', 'company', 'owner', 'created_at'],
+      [
+        'id',
+        'first_name',
+        'last_name',
+        'email',
+        'phone',
+        'job_title',
+        'lifecycle_stage',
+        'lead_status',
+        'source',
+        'company',
+        'owner',
+        'lead_type',
+        'traffic_source',
+        'form_source',
+        'created_at',
+      ],
       rows
     )
     res.setHeader('Content-Type', 'text/csv; charset=utf-8')
@@ -529,6 +557,9 @@ export function createApiRouter(db: DatabaseSync): express.Router {
     const lifecycle = String(req.query.lifecycle ?? '').trim()
     const ownerId = req.query.ownerId ? Number(req.query.ownerId) : null
     const minScore = req.query.minScore ? Number(req.query.minScore) : 0
+    const leadType = String(req.query.leadType ?? '').trim()
+    const trafficSource = String(req.query.trafficSource ?? '').trim()
+    const formSource = String(req.query.formSource ?? '').trim()
 
     const clauses: string[] = []
     const params: Array<string | number> = []
@@ -548,6 +579,18 @@ export function createApiRouter(db: DatabaseSync): express.Router {
       clauses.push('c.owner_id = ?')
       params.push(ownerId)
     }
+    if (leadType && leadType !== 'all') {
+      clauses.push('ca.lead_type = ?')
+      params.push(leadType)
+    }
+    if (trafficSource && trafficSource !== 'all') {
+      clauses.push('ca.traffic_source = ?')
+      params.push(trafficSource)
+    }
+    if (formSource && formSource !== 'all') {
+      clauses.push('ca.form_source = ?')
+      params.push(formSource)
+    }
 
     const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : ''
     const rows = db
@@ -556,6 +599,9 @@ export function createApiRouter(db: DatabaseSync): express.Router {
                 co.name as company_name,
                 o.name as owner_name,
                 o.avatar_color as owner_color,
+                ca.lead_type as lead_type,
+                ca.traffic_source as traffic_source,
+                ca.form_source as form_source,
                 (SELECT COUNT(*) FROM deals d WHERE d.contact_id = c.id) as deal_count,
                 MIN(100,
                   (CASE c.lifecycle_stage
@@ -575,6 +621,7 @@ export function createApiRouter(db: DatabaseSync): express.Router {
          FROM contacts c
          LEFT JOIN companies co ON co.id = c.company_id
          LEFT JOIN owners o ON o.id = c.owner_id
+         LEFT JOIN contact_attributions ca ON ca.contact_id = c.id
          ${where}
          ORDER BY c.updated_at DESC`
       )
@@ -619,6 +666,11 @@ export function createApiRouter(db: DatabaseSync): express.Router {
       return
     }
 
+    const attribution =
+      (db
+        .prepare('SELECT * FROM contact_attributions WHERE contact_id = ?')
+        .get(id) as unknown as ContactAttribution | undefined) ?? null
+
     const company = record.company_id
       ? (db.prepare('SELECT * FROM companies WHERE id = ?').get(record.company_id) as unknown as Company)
       : null
@@ -654,7 +706,7 @@ export function createApiRouter(db: DatabaseSync): express.Router {
       .prepare('SELECT * FROM emails WHERE contact_id = ? ORDER BY sent_at DESC LIMIT 10')
       .all(id)
 
-    res.json({ record, company, deals, tickets, tasks, activities, meetings, emails })
+    res.json({ record, attribution, company, deals, tickets, tasks, activities, meetings, emails })
   })
 
   router.post('/contacts', (req, res) => {
@@ -748,12 +800,62 @@ export function createApiRouter(db: DatabaseSync): express.Router {
     }
 
     const b = req.body ?? {}
+
+    function resolveOptionalEnum(
+      raw: unknown,
+      allowed: readonly string[],
+      fallback: string | null | undefined,
+      fieldName: string
+    ): string | null {
+      if (raw === undefined) return fallback ?? null
+      if (raw === null) return null
+      const trimmed = String(raw).trim()
+      if (!trimmed) return null
+      if (!allowed.includes(trimmed)) {
+        throw new Error(`Invalid option for ${fieldName}: "${trimmed}"`)
+      }
+      return trimmed
+    }
+
     const now = new Date().toISOString()
     try {
+      const nextClientType = resolveOptionalEnum(
+        b.client_type,
+        CLIENT_TYPE_OPTIONS,
+        existing.client_type,
+        'client_type'
+      )
+      const nextBooksBehind = resolveOptionalEnum(
+        b.books_behind,
+        BOOKS_BEHIND_OPTIONS,
+        existing.books_behind,
+        'books_behind'
+      )
+      const nextSoftware = resolveOptionalEnum(
+        b.current_software,
+        CURRENT_SOFTWARE_OPTIONS,
+        existing.current_software,
+        'current_software'
+      )
+      const nextService = resolveOptionalEnum(
+        b.primary_service,
+        PRIMARY_SERVICE_OPTIONS,
+        existing.primary_service,
+        'primary_service'
+      )
+      const nextHelpMessage =
+        b.help_message !== undefined
+          ? b.help_message === null || !String(b.help_message).trim()
+            ? null
+            : String(b.help_message).trim().slice(0, 2000)
+          : existing.help_message ?? null
+
       db.prepare(
         `UPDATE contacts SET
           first_name = ?, last_name = ?, email = ?, phone = ?, job_title = ?,
-          lifecycle_stage = ?, lead_status = ?, source = ?, company_id = ?, owner_id = ?, updated_at = ?
+          lifecycle_stage = ?, lead_status = ?, source = ?, company_id = ?, owner_id = ?,
+          client_type = ?, books_behind = ?, current_software = ?, primary_service = ?, help_message = ?,
+          updated_at = ?
          WHERE id = ?`
       ).run(
         b.first_name !== undefined ? String(b.first_name).trim() : existing.first_name,
@@ -766,16 +868,23 @@ export function createApiRouter(db: DatabaseSync): express.Router {
         b.source ?? existing.source,
         b.company_id !== undefined ? (b.company_id ? Number(b.company_id) : null) : existing.company_id,
         b.owner_id !== undefined ? (b.owner_id ? Number(b.owner_id) : null) : existing.owner_id,
+        nextClientType,
+        nextBooksBehind,
+        nextSoftware,
+        nextService,
+        nextHelpMessage,
         now,
         id
       )
 
       const updated = db
         .prepare(
-          `SELECT c.*, co.name as company_name, o.name as owner_name, o.avatar_color as owner_color
+          `SELECT c.*, co.name as company_name, o.name as owner_name, o.avatar_color as owner_color,
+                  ca.lead_type as lead_type, ca.traffic_source as traffic_source, ca.form_source as form_source
            FROM contacts c
            LEFT JOIN companies co ON co.id = c.company_id
            LEFT JOIN owners o ON o.id = c.owner_id
+           LEFT JOIN contact_attributions ca ON ca.contact_id = c.id
            WHERE c.id = ?`
         )
         .get(id)

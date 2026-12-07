@@ -1,3 +1,23 @@
+import type {
+  BooksBehind,
+  ClientType,
+  CurrentSoftware,
+  FormSource,
+  LeadType,
+  PrimaryService,
+  TrafficSource,
+} from './leadTrackingConstants.ts'
+
+export type {
+  BooksBehind,
+  ClientType,
+  CurrentSoftware,
+  FormSource,
+  LeadType,
+  PrimaryService,
+  TrafficSource,
+}
+
 export type LifecycleStage =
   | 'subscriber'
   | 'lead'
@@ -242,6 +262,16 @@ export interface Contact {
   owner_color?: string | null
   deal_count?: number
   lead_score?: number
+  client_type?: ClientType | null
+  books_behind?: BooksBehind | null
+  current_software?: CurrentSoftware | null
+  primary_service?: PrimaryService | null
+  help_message?: string | null
+  consent?: number
+  consent_at?: string | null
+  lead_type?: LeadType | null
+  traffic_source?: TrafficSource | null
+  form_source?: FormSource | null
   created_at: string
   updated_at: string
 }
@@ -406,6 +436,7 @@ export interface SearchResults {
 
 export interface ContactDetail {
   record: Contact
+  attribution?: ContactAttribution | null
   company: Company | null
   deals: Deal[]
   tickets: Ticket[]
@@ -579,5 +610,68 @@ export interface Quote {
   created_at: string
   updated_at: string
 }
+
+export interface ContactAttribution {
+  id: number
+  contact_id: number
+  form_source: FormSource
+  lead_type: LeadType
+  traffic_source: TrafficSource
+  utm_source: string | null
+  utm_medium: string | null
+  utm_campaign: string | null
+  utm_content: string | null
+  utm_term: string | null
+  gclid: string | null
+  fbclid: string | null
+  landing_url: string | null
+  referrer: string | null
+  first_touched_at: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface WebsiteFormAttributionPayload {
+  utm_source?: string | null
+  utm_medium?: string | null
+  utm_campaign?: string | null
+  utm_content?: string | null
+  utm_term?: string | null
+  gclid?: string | null
+  fbclid?: string | null
+  landing_url?: string | null
+  referrer?: string | null
+  first_touched_at?: string | null
+}
+
+export interface WebsiteFormSubmissionPayload {
+  form_source: FormSource
+  first_name?: string
+  full_name?: string
+  email?: string
+  work_email?: string
+  phone: string
+  business_name?: string
+  books_behind?: BooksBehind
+  client_type?: ClientType
+  current_software?: CurrentSoftware | ''
+  primary_service?: PrimaryService | ''
+  help_message?: string
+  consent: boolean
+  attribution?: WebsiteFormAttributionPayload | null
+  honeypot?: string
+}
+
+export interface WebsiteFormSubmissionResponse {
+  submitted: boolean
+  accepted?: boolean
+  ignored?: boolean
+  created?: boolean
+  contactId?: number
+  contact?: Contact
+  attribution?: ContactAttribution | null
+  attributionPreserved?: boolean
+}
+
 
 
