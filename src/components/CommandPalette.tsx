@@ -122,10 +122,10 @@ export function CommandPalette({
                     <Users size={15} color="var(--teal)" />
                     <div>
                       <div style={{ fontWeight: 600 }}>
-                        {c.first_name} {c.last_name}
+                        {[c.first_name, c.last_name].filter(Boolean).join(' ')}
                       </div>
                       <div className="sub-text">
-                        {c.job_title} {c.company_name ? `· ${c.company_name}` : ''}
+                        {c.email} {c.company_name ? `· ${c.company_name}` : ''}
                       </div>
                     </div>
                   </div>

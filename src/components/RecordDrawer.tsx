@@ -138,7 +138,6 @@ export function RecordDrawer({
             last_name: d.record.last_name,
             email: d.record.email,
             phone: d.record.phone,
-            job_title: d.record.job_title,
             lifecycle_stage: d.record.lifecycle_stage,
             lead_status: d.record.lead_status,
             company_id: d.record.company_id ?? '',
@@ -266,7 +265,6 @@ export function RecordDrawer({
           last_name: String(draft.last_name ?? ''),
           email: String(draft.email ?? ''),
           phone: String(draft.phone ?? ''),
-          job_title: String(draft.job_title ?? ''),
           lifecycle_stage: String(draft.lifecycle_stage) as Contact['lifecycle_stage'],
           lead_status: String(draft.lead_status) as Contact['lead_status'],
           company_id: draft.company_id ? Number(draft.company_id) : null,
@@ -365,7 +363,7 @@ export function RecordDrawer({
 
   const headerTitle =
     target.type === 'contact' && contactDetail
-      ? `${contactDetail.record.first_name} ${contactDetail.record.last_name}`
+      ? [contactDetail.record.first_name, contactDetail.record.last_name].filter(Boolean).join(' ')
       : target.type === 'company' && companyDetail
         ? companyDetail.record.name
         : target.type === 'deal' && dealDetail
@@ -376,7 +374,9 @@ export function RecordDrawer({
 
   const headerSub =
     target.type === 'contact' && contactDetail
-      ? `${contactDetail.record.job_title || 'Contact'} · ${contactDetail.record.email}`
+      ? [contactDetail.record.client_type, contactDetail.record.email, contactDetail.record.phone]
+          .filter(Boolean)
+          .join(' · ')
       : target.type === 'company' && companyDetail
         ? `${companyDetail.record.industry} · ${companyDetail.record.domain}`
         : target.type === 'deal' && dealDetail
@@ -490,14 +490,6 @@ export function RecordDrawer({
                         className="input"
                         value={String(draft.phone ?? '')}
                         onChange={(e) => setDraft({ ...draft, phone: e.target.value })}
-                      />
-                    </div>
-                    <div className="prop-field">
-                      <label>Job Title</label>
-                      <input
-                        className="input"
-                        value={String(draft.job_title ?? '')}
-                        onChange={(e) => setDraft({ ...draft, job_title: e.target.value })}
                       />
                     </div>
                     <div className="prop-field">
@@ -1087,9 +1079,9 @@ export function RecordDrawer({
                         >
                           <div>
                             <div className="record-link">
-                              {ct.first_name} {ct.last_name}
+                              {[ct.first_name, ct.last_name].filter(Boolean).join(' ')}
                             </div>
-                            <div className="sub-text">{ct.job_title || ct.email}</div>
+                            <div className="sub-text">{ct.email}</div>
                           </div>
                         </button>
                       )
@@ -1116,9 +1108,9 @@ export function RecordDrawer({
                         >
                           <div>
                             <div className="record-link">
-                              {ct.first_name} {ct.last_name}
+                              {[ct.first_name, ct.last_name].filter(Boolean).join(' ')}
                             </div>
-                            <div className="sub-text">{ct.job_title}</div>
+                            <div className="sub-text">{ct.email}</div>
                           </div>
                         </button>
                       ))

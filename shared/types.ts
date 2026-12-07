@@ -272,6 +272,13 @@ export interface Contact {
   lead_type?: LeadType | null
   traffic_source?: TrafficSource | null
   form_source?: FormSource | null
+  utm_source?: string | null
+  utm_medium?: string | null
+  utm_campaign?: string | null
+  gclid?: string | null
+  fbclid?: string | null
+  landing_url?: string | null
+  referrer?: string | null
   created_at: string
   updated_at: string
 }

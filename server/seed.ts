@@ -927,6 +927,463 @@ export function ensureSecurityAndIntegrationsSeeded(db: DatabaseSync): void {
       isoHoursAgo(30)
     )
   }
+
+  ensureWebsiteFormSeedData(db)
+}
+
+interface SeedWebsiteLeadProfile {
+  email: string
+  source: string
+  client_type: string | null
+  books_behind: string | null
+  current_software: string | null
+  primary_service: string | null
+  help_message: string | null
+  form_source: 'landing_page' | 'contact_page'
+  lead_type: 'paid' | 'organic'
+  traffic_source: 'google' | 'meta' | 'direct/other'
+  utm_source: string | null
+  utm_medium: string | null
+  utm_campaign: string | null
+  utm_content: string | null
+  utm_term: string | null
+  gclid: string | null
+  fbclid: string | null
+  landing_url: string
+  referrer: string | null
+  hoursAgo: number
+}
+
+const SEED_WEBSITE_LEAD_PROFILES: SeedWebsiteLeadProfile[] = [
+  {
+    email: 'hannah.chen@northstarcloud.io',
+    source: 'Website — Contact Us',
+    client_type: 'Business Owner',
+    books_behind: null,
+    current_software: 'QuickBooks Online',
+    primary_service: 'Monthly bookkeeping',
+    help_message: 'Need monthly bookkeeping close by the 10th with dedicated controller review.',
+    form_source: 'contact_page',
+    lead_type: 'organic',
+    traffic_source: 'google',
+    utm_source: null,
+    utm_medium: null,
+    utm_campaign: null,
+    utm_content: null,
+    utm_term: null,
+    gclid: null,
+    fbclid: null,
+    landing_url: 'https://outsourceaccountants.com/contact/',
+    referrer: 'https://www.google.com/search?q=outsource+monthly+bookkeeping',
+    hoursAgo: 880,
+  },
+  {
+    email: 'd.kowalski@northstarcloud.io',
+    source: 'Website — Contact Us',
+    client_type: 'Accounting Firm',
+    books_behind: null,
+    current_software: 'Xero',
+    primary_service: 'White-label accounting',
+    help_message: 'Looking for white-label bookkeeping capacity for 18 recurring SMB clients.',
+    form_source: 'contact_page',
+    lead_type: 'organic',
+    traffic_source: 'direct/other',
+    utm_source: null,
+    utm_medium: null,
+    utm_campaign: null,
+    utm_content: null,
+    utm_term: null,
+    gclid: null,
+    fbclid: null,
+    landing_url: 'https://outsourceaccountants.com/contact/',
+    referrer: null,
+    hoursAgo: 840,
+  },
+  {
+    email: 'sophia@kestrelfintech.com',
+    source: 'Website — Bookkeeping Offer',
+    client_type: null,
+    books_behind: 'Yes',
+    current_software: null,
+    primary_service: null,
+    help_message: null,
+    form_source: 'landing_page',
+    lead_type: 'paid',
+    traffic_source: 'google',
+    utm_source: 'google',
+    utm_medium: 'cpc',
+    utm_campaign: 'bookkeeping_catchup_us',
+    utm_content: 'rsa_behind_books',
+    utm_term: 'catch up bookkeeping service',
+    gclid: 'Cj0KCQiA_kestrel_g101',
+    fbclid: null,
+    landing_url:
+      'https://outsourceaccountants.com/bookkeeping-offer/?gclid=Cj0KCQiA_kestrel_g101&utm_source=google&utm_medium=cpc&utm_campaign=bookkeeping_catchup_us',
+    referrer: 'https://www.google.com/',
+    hoursAgo: 700,
+  },
+  {
+    email: 'liam.oconnor@kestrelfintech.com',
+    source: 'Website — Contact Us',
+    client_type: 'Accounting Firm',
+    books_behind: null,
+    current_software: 'QuickBooks Desktop',
+    primary_service: 'Dedicated accounting staff',
+    help_message: 'Need 2 full-time offshore bookkeepers experienced with QuickBooks Desktop.',
+    form_source: 'contact_page',
+    lead_type: 'paid',
+    traffic_source: 'google',
+    utm_source: 'google',
+    utm_medium: 'cpc',
+    utm_campaign: 'cpa_dedicated_staff',
+    utm_content: 'ad_firm_scaling',
+    utm_term: 'outsource accounting staff',
+    gclid: 'Cj0KCQiA_liam_cross_g204',
+    fbclid: null,
+    landing_url:
+      'https://outsourceaccountants.com/bookkeeping-offer/?gclid=Cj0KCQiA_liam_cross_g204&utm_source=google&utm_medium=cpc&utm_campaign=cpa_dedicated_staff',
+    referrer: 'https://www.google.com/',
+    hoursAgo: 650,
+  },
+  {
+    email: 'amara.okafor@veridianbio.com',
+    source: 'Website — Bookkeeping Offer',
+    client_type: null,
+    books_behind: 'Yes',
+    current_software: null,
+    primary_service: null,
+    help_message: null,
+    form_source: 'landing_page',
+    lead_type: 'paid',
+    traffic_source: 'google',
+    utm_source: 'google',
+    utm_medium: 'cpc',
+    utm_campaign: 'bookkeeping_offer_search',
+    utm_content: 'hero_offer_v2',
+    utm_term: 'outsource bookkeeping pricing',
+    gclid: 'Cj0KCQiA_amara_g309',
+    fbclid: null,
+    landing_url:
+      'https://outsourceaccountants.com/bookkeeping-offer/?gclid=Cj0KCQiA_amara_g309&utm_source=google&utm_medium=cpc&utm_campaign=bookkeeping_offer_search',
+    referrer: 'https://www.google.com/',
+    hoursAgo: 600,
+  },
+  {
+    email: 'noah@atlaslogistics.ai',
+    source: 'Website — Contact Us',
+    client_type: 'Business Owner',
+    books_behind: null,
+    current_software: 'Sage',
+    primary_service: 'Payroll support',
+    help_message: 'Multi-state payroll reconciliation and monthly P&L reporting.',
+    form_source: 'contact_page',
+    lead_type: 'organic',
+    traffic_source: 'direct/other',
+    utm_source: null,
+    utm_medium: null,
+    utm_campaign: null,
+    utm_content: null,
+    utm_term: null,
+    gclid: null,
+    fbclid: null,
+    landing_url: 'https://outsourceaccountants.com/contact/',
+    referrer: null,
+    hoursAgo: 520,
+  },
+  {
+    email: 'maya.patel@atlaslogistics.ai',
+    source: 'Website — Bookkeeping Offer',
+    client_type: null,
+    books_behind: 'No',
+    current_software: null,
+    primary_service: null,
+    help_message: null,
+    form_source: 'landing_page',
+    lead_type: 'paid',
+    traffic_source: 'meta',
+    utm_source: 'facebook',
+    utm_medium: 'paid_social',
+    utm_campaign: 'fb_bookkeeping_offer_q4',
+    utm_content: 'carousel_owner_savings',
+    utm_term: null,
+    gclid: null,
+    fbclid: 'IwAR2_maya_fb_412',
+    landing_url:
+      'https://outsourceaccountants.com/bookkeeping-offer/?fbclid=IwAR2_maya_fb_412&utm_source=facebook&utm_medium=paid_social&utm_campaign=fb_bookkeeping_offer_q4',
+    referrer: 'https://l.facebook.com/',
+    hoursAgo: 480,
+  },
+  {
+    email: 'lucas@solsticegrid.com',
+    source: 'Website — Contact Us',
+    client_type: 'Business Owner',
+    books_behind: null,
+    current_software: 'Zoho Books',
+    primary_service: 'Cleanup & catch-up',
+    help_message: '8 months of uncategorized expenses in Zoho Books need cleanup before tax filing.',
+    form_source: 'contact_page',
+    lead_type: 'paid',
+    traffic_source: 'meta',
+    utm_source: 'instagram',
+    utm_medium: 'paid_social',
+    utm_campaign: 'ig_catchup_retargeting',
+    utm_content: 'reel_cleanup_offer',
+    utm_term: null,
+    gclid: null,
+    fbclid: 'IwAR2_lucas_ig_518',
+    landing_url:
+      'https://outsourceaccountants.com/bookkeeping-offer/?fbclid=IwAR2_lucas_ig_518&utm_source=instagram&utm_medium=paid_social&utm_campaign=ig_catchup_retargeting',
+    referrer: 'https://l.instagram.com/',
+    hoursAgo: 390,
+  },
+  {
+    email: 'claire@meridianretail.co',
+    source: 'Website — Bookkeeping Offer',
+    client_type: null,
+    books_behind: 'Yes',
+    current_software: null,
+    primary_service: null,
+    help_message: null,
+    form_source: 'landing_page',
+    lead_type: 'paid',
+    traffic_source: 'google',
+    utm_source: 'google',
+    utm_medium: 'cpc',
+    utm_campaign: 'retail_bookkeeping_cpc',
+    utm_content: 'ad_monthly_close',
+    utm_term: 'ecommerce bookkeeping firm',
+    gclid: 'Cj0KCQiA_claire_g602',
+    fbclid: null,
+    landing_url:
+      'https://outsourceaccountants.com/bookkeeping-offer/?gclid=Cj0KCQiA_claire_g602&utm_source=google&utm_medium=cpc&utm_campaign=retail_bookkeeping_cpc',
+    referrer: 'https://www.google.com/',
+    hoursAgo: 340,
+  },
+  {
+    email: 'ewright@meridianretail.co',
+    source: 'Website — Contact Us',
+    client_type: 'Business Owner',
+    books_behind: null,
+    current_software: 'FreshBooks',
+    primary_service: 'Tax support & year-end records',
+    help_message: 'Preparing year-end financials and CPA workpapers for 3 retail stores.',
+    form_source: 'contact_page',
+    lead_type: 'organic',
+    traffic_source: 'google',
+    utm_source: null,
+    utm_medium: null,
+    utm_campaign: null,
+    utm_content: null,
+    utm_term: null,
+    gclid: null,
+    fbclid: null,
+    landing_url: 'https://outsourceaccountants.com/contact/',
+    referrer: 'https://www.google.com/search?q=year+end+bookkeeping+support',
+    hoursAgo: 300,
+  },
+  {
+    email: 'zara@cindersec.io',
+    source: 'Website — Bookkeeping Offer',
+    client_type: null,
+    books_behind: 'No',
+    current_software: null,
+    primary_service: null,
+    help_message: null,
+    form_source: 'landing_page',
+    lead_type: 'paid',
+    traffic_source: 'meta',
+    utm_source: 'facebook',
+    utm_medium: 'paid_social',
+    utm_campaign: 'meta_bookkeeping_offer',
+    utm_content: 'video_cfo_review',
+    utm_term: null,
+    gclid: null,
+    fbclid: 'IwAR2_zara_fb_709',
+    landing_url:
+      'https://outsourceaccountants.com/bookkeeping-offer/?fbclid=IwAR2_zara_fb_709&utm_source=facebook&utm_medium=paid_social',
+    referrer: 'https://www.facebook.com/',
+    hoursAgo: 210,
+  },
+  {
+    email: 'oliver.grant@cindersec.io',
+    source: 'Website — Contact Us',
+    client_type: 'Business Owner',
+    books_behind: null,
+    current_software: 'Wave',
+    primary_service: 'Monthly bookkeeping',
+    help_message: 'Outgrowing Wave and want clean monthly reconciliations plus migration advice.',
+    form_source: 'contact_page',
+    lead_type: 'organic',
+    traffic_source: 'meta',
+    utm_source: null,
+    utm_medium: null,
+    utm_campaign: null,
+    utm_content: null,
+    utm_term: null,
+    gclid: null,
+    fbclid: null,
+    landing_url: 'https://outsourceaccountants.com/contact/',
+    referrer: 'https://www.facebook.com/',
+    hoursAgo: 195,
+  },
+  {
+    email: 'nadia@helioshealth.io',
+    source: 'Website — Bookkeeping Offer',
+    client_type: null,
+    books_behind: 'Yes',
+    current_software: null,
+    primary_service: null,
+    help_message: null,
+    form_source: 'landing_page',
+    lead_type: 'paid',
+    traffic_source: 'google',
+    utm_source: 'google',
+    utm_medium: 'cpc',
+    utm_campaign: 'bookkeeping_catchup_us',
+    utm_content: 'rsa_clean_books',
+    utm_term: 'bookkeeping cleanup service',
+    gclid: 'Cj0KCQiA_nadia_g815',
+    fbclid: null,
+    landing_url:
+      'https://outsourceaccountants.com/bookkeeping-offer/?gclid=Cj0KCQiA_nadia_g815&utm_source=google&utm_medium=cpc&utm_campaign=bookkeeping_catchup_us',
+    referrer: 'https://www.google.com/',
+    hoursAgo: 170,
+  },
+  {
+    email: 'toby.kim@helioshealth.io',
+    source: 'Website — Contact Us',
+    client_type: 'Accounting Firm',
+    books_behind: null,
+    current_software: 'QuickBooks Online',
+    primary_service: 'White-label accounting',
+    help_message: 'Evaluating offshore accounting pods for busy season overflow.',
+    form_source: 'contact_page',
+    lead_type: 'organic',
+    traffic_source: 'direct/other',
+    utm_source: null,
+    utm_medium: null,
+    utm_campaign: null,
+    utm_content: null,
+    utm_term: null,
+    gclid: null,
+    fbclid: null,
+    landing_url: 'https://outsourceaccountants.com/contact/',
+    referrer: null,
+    hoursAgo: 150,
+  },
+  {
+    email: 'rachel@solsticegrid.com',
+    source: 'Website — Bookkeeping Offer',
+    client_type: null,
+    books_behind: 'No',
+    current_software: null,
+    primary_service: null,
+    help_message: null,
+    form_source: 'landing_page',
+    lead_type: 'paid',
+    traffic_source: 'meta',
+    utm_source: 'meta',
+    utm_medium: 'paid_social',
+    utm_campaign: 'meta_offer_lookalike',
+    utm_content: 'static_offer_card',
+    utm_term: null,
+    gclid: null,
+    fbclid: 'IwAR2_rachel_meta_901',
+    landing_url:
+      'https://outsourceaccountants.com/bookkeeping-offer/?fbclid=IwAR2_rachel_meta_901&utm_source=meta&utm_medium=paid_social',
+    referrer: 'https://l.facebook.com/',
+    hoursAgo: 90,
+  },
+  {
+    email: 'daniel.park@veridianbio.com',
+    source: 'Website — Contact Us',
+    client_type: 'Business Owner',
+    books_behind: null,
+    current_software: 'Other/not sure',
+    primary_service: 'Other',
+    help_message: 'Setting up accounting stack from scratch for a new US entity.',
+    form_source: 'contact_page',
+    lead_type: 'organic',
+    traffic_source: 'direct/other',
+    utm_source: null,
+    utm_medium: null,
+    utm_campaign: null,
+    utm_content: null,
+    utm_term: null,
+    gclid: null,
+    fbclid: null,
+    landing_url: 'https://outsourceaccountants.com/contact/',
+    referrer: null,
+    hoursAgo: 40,
+  },
+]
+
+function ensureWebsiteFormSeedData(db: DatabaseSync): void {
+  const sampleSeeded = db
+    .prepare(
+      `SELECT ca.id FROM contact_attributions ca
+       JOIN contacts c ON c.id = ca.contact_id
+       WHERE LOWER(c.email) = 'hannah.chen@northstarcloud.io'`
+    )
+    .get() as { id: number } | undefined
+  if (sampleSeeded) return
+
+  const findContact = db.prepare('SELECT id FROM contacts WHERE LOWER(email) = LOWER(?)')
+  const updateContact = db.prepare(`
+    UPDATE contacts
+    SET job_title = '',
+        last_name = CASE WHEN ? = 'landing_page' THEN '' ELSE last_name END,
+        source = ?,
+        client_type = ?,
+        books_behind = ?,
+        current_software = ?,
+        primary_service = ?,
+        help_message = ?,
+        consent = 1,
+        consent_at = COALESCE(consent_at, ?)
+    WHERE id = ?
+  `)
+  const insertAttr = db.prepare(`
+    INSERT OR IGNORE INTO contact_attributions
+      (contact_id, form_source, lead_type, traffic_source, utm_source, utm_medium, utm_campaign,
+       utm_content, utm_term, gclid, fbclid, landing_url, referrer, first_touched_at, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `)
+
+  for (const p of SEED_WEBSITE_LEAD_PROFILES) {
+    const row = findContact.get(p.email) as { id: number } | undefined
+    if (!row) continue
+    const ts = isoHoursAgo(p.hoursAgo)
+    updateContact.run(
+      p.form_source,
+      p.source,
+      p.client_type,
+      p.books_behind,
+      p.current_software,
+      p.primary_service,
+      p.help_message,
+      ts,
+      row.id
+    )
+    insertAttr.run(
+      row.id,
+      p.form_source,
+      p.lead_type,
+      p.traffic_source,
+      p.utm_source,
+      p.utm_medium,
+      p.utm_campaign,
+      p.utm_content,
+      p.utm_term,
+      p.gclid,
+      p.fbclid,
+      p.landing_url,
+      p.referrer,
+      ts,
+      ts,
+      ts
+    )
+  }
 }
 
 export function seedDatabase(db: DatabaseSync, force = false): void {
@@ -1021,22 +1478,22 @@ export function seedDatabase(db: DatabaseSync, force = false): void {
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `)
   const contacts = [
-    ['Hannah', 'Chen', 'hannah.chen@northstarcloud.io', '+1 (415) 555-0142', 'VP of Engineering', 'customer', 'connected', 'Organic Search', 1, 1, isoHoursAgo(880), isoHoursAgo(8)],
-    ['David', 'Kowalski', 'd.kowalski@northstarcloud.io', '+1 (415) 555-0188', 'Director of RevOps', 'evangelist', 'connected', 'Referral', 1, 1, isoHoursAgo(840), isoHoursAgo(14)],
-    ['Sophia', 'Alvarez', 'sophia@kestrelfintech.com', '+1 (212) 555-0193', 'Chief Revenue Officer', 'opportunity', 'open_deal', 'Inbound Demo', 2, 2, isoHoursAgo(700), isoHoursAgo(3)],
-    ['Liam', 'OConnor', 'liam.oconnor@kestrelfintech.com', '+1 (212) 555-0124', 'Head of IT', 'sql', 'in_progress', 'Inbound Demo', 2, 2, isoHoursAgo(650), isoHoursAgo(22)],
-    ['Amara', 'Okafor', 'amara.okafor@veridianbio.com', '+1 (617) 555-0175', 'VP Commercial Operations', 'opportunity', 'open_deal', 'Paid Search', 3, 1, isoHoursAgo(600), isoHoursAgo(11)],
-    ['Noah', 'Lindqvist', 'noah@atlaslogistics.ai', '+1 (312) 555-0161', 'COO', 'customer', 'connected', 'Partner Referral', 4, 2, isoHoursAgo(520), isoHoursAgo(5)],
-    ['Maya', 'Patel', 'maya.patel@atlaslogistics.ai', '+1 (312) 555-0190', 'Operations Manager', 'customer', 'connected', 'Webinar', 4, 4, isoHoursAgo(480), isoHoursAgo(19)],
-    ['Lucas', 'Gomez', 'lucas@solsticegrid.com', '+1 (512) 555-0137', 'Head of Sales', 'sql', 'in_progress', 'LinkedIn Ads', 5, 3, isoHoursAgo(390), isoHoursAgo(7)],
-    ['Claire', 'Beaumont', 'claire@meridianretail.co', '+1 (206) 555-0119', 'SVP Digital Commerce', 'opportunity', 'open_deal', 'Outbound SDR', 6, 1, isoHoursAgo(340), isoHoursAgo(2)],
-    ['Ethan', 'Wright', 'ewright@meridianretail.co', '+1 (206) 555-0155', 'Procurement Lead', 'opportunity', 'open', 'Outbound SDR', 6, 1, isoHoursAgo(300), isoHoursAgo(16)],
-    ['Zara', 'Hussain', 'zara@cindersec.io', '+44 20 7946 0821', 'VP of Marketing', 'mql', 'new', 'Content Download', 7, 3, isoHoursAgo(210), isoHoursAgo(10)],
-    ['Oliver', 'Grant', 'oliver.grant@cindersec.io', '+44 20 7946 0845', 'Security Architect', 'lead', 'new', 'Organic Search', 7, 5, isoHoursAgo(195), isoHoursAgo(26)],
-    ['Nadia', 'Bennani', 'nadia@helioshealth.io', '+1 (416) 555-0183', 'Chief Customer Officer', 'customer', 'connected', 'Inbound Demo', 8, 4, isoHoursAgo(170), isoHoursAgo(1)],
-    ['Toby', 'Kim', 'toby.kim@helioshealth.io', '+1 (416) 555-0102', 'CRM Administrator', 'customer', 'connected', 'Inbound Demo', 8, 4, isoHoursAgo(150), isoHoursAgo(12)],
-    ['Rachel', 'Sterling', 'rachel@solsticegrid.com', '+1 (512) 555-0177', 'Demand Gen Manager', 'mql', 'open', 'Webinar', 5, 3, isoHoursAgo(90), isoHoursAgo(4)],
-    ['Daniel', 'Park', 'daniel.park@veridianbio.com', '+1 (617) 555-0112', 'Data Engineering Lead', 'subscriber', 'new', 'Blog Newsletter', 3, 5, isoHoursAgo(40), isoHoursAgo(6)],
+    ['Hannah', 'Chen', 'hannah.chen@northstarcloud.io', '+1 (415) 555-0142', '', 'customer', 'connected', 'Website — Contact Us', 1, 1, isoHoursAgo(880), isoHoursAgo(8)],
+    ['David', 'Kowalski', 'd.kowalski@northstarcloud.io', '+1 (415) 555-0188', '', 'evangelist', 'connected', 'Website — Contact Us', 1, 1, isoHoursAgo(840), isoHoursAgo(14)],
+    ['Sophia', '', 'sophia@kestrelfintech.com', '+1 (212) 555-0193', '', 'opportunity', 'open_deal', 'Website — Bookkeeping Offer', 2, 2, isoHoursAgo(700), isoHoursAgo(3)],
+    ['Liam', 'OConnor', 'liam.oconnor@kestrelfintech.com', '+1 (212) 555-0124', '', 'sql', 'in_progress', 'Website — Contact Us', 2, 2, isoHoursAgo(650), isoHoursAgo(22)],
+    ['Amara', '', 'amara.okafor@veridianbio.com', '+1 (617) 555-0175', '', 'opportunity', 'open_deal', 'Website — Bookkeeping Offer', 3, 1, isoHoursAgo(600), isoHoursAgo(11)],
+    ['Noah', 'Lindqvist', 'noah@atlaslogistics.ai', '+1 (312) 555-0161', '', 'customer', 'connected', 'Website — Contact Us', 4, 2, isoHoursAgo(520), isoHoursAgo(5)],
+    ['Maya', '', 'maya.patel@atlaslogistics.ai', '+1 (312) 555-0190', '', 'customer', 'connected', 'Website — Bookkeeping Offer', 4, 4, isoHoursAgo(480), isoHoursAgo(19)],
+    ['Lucas', 'Gomez', 'lucas@solsticegrid.com', '+1 (512) 555-0137', '', 'sql', 'in_progress', 'Website — Contact Us', 5, 3, isoHoursAgo(390), isoHoursAgo(7)],
+    ['Claire', '', 'claire@meridianretail.co', '+1 (206) 555-0119', '', 'opportunity', 'open_deal', 'Website — Bookkeeping Offer', 6, 1, isoHoursAgo(340), isoHoursAgo(2)],
+    ['Ethan', 'Wright', 'ewright@meridianretail.co', '+1 (206) 555-0155', '', 'opportunity', 'open', 'Website — Contact Us', 6, 1, isoHoursAgo(300), isoHoursAgo(16)],
+    ['Zara', '', 'zara@cindersec.io', '+44 20 7946 0821', '', 'mql', 'new', 'Website — Bookkeeping Offer', 7, 3, isoHoursAgo(210), isoHoursAgo(10)],
+    ['Oliver', 'Grant', 'oliver.grant@cindersec.io', '+44 20 7946 0845', '', 'lead', 'new', 'Website — Contact Us', 7, 5, isoHoursAgo(195), isoHoursAgo(26)],
+    ['Nadia', '', 'nadia@helioshealth.io', '+1 (416) 555-0183', '', 'customer', 'connected', 'Website — Bookkeeping Offer', 8, 4, isoHoursAgo(170), isoHoursAgo(1)],
+    ['Toby', 'Kim', 'toby.kim@helioshealth.io', '+1 (416) 555-0102', '', 'customer', 'connected', 'Website — Contact Us', 8, 4, isoHoursAgo(150), isoHoursAgo(12)],
+    ['Rachel', '', 'rachel@solsticegrid.com', '+1 (512) 555-0177', '', 'mql', 'open', 'Website — Bookkeeping Offer', 5, 3, isoHoursAgo(90), isoHoursAgo(4)],
+    ['Daniel', 'Park', 'daniel.park@veridianbio.com', '+1 (617) 555-0112', '', 'subscriber', 'new', 'Website — Contact Us', 3, 5, isoHoursAgo(40), isoHoursAgo(6)],
   ]
   for (const c of contacts) insertContact.run(...c)
 

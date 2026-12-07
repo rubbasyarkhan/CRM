@@ -1,6 +1,21 @@
 import { X } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import type { Company, Contact, Owner, PipelineStage } from '../../shared/types.ts'
+import {
+  BOOKS_BEHIND_OPTIONS,
+  CLIENT_TYPE_OPTIONS,
+  CURRENT_SOFTWARE_OPTIONS,
+  PRIMARY_SERVICE_OPTIONS,
+} from '../../shared/leadTrackingConstants.ts'
+import type {
+  BooksBehind,
+  ClientType,
+  Company,
+  Contact,
+  CurrentSoftware,
+  Owner,
+  PipelineStage,
+  PrimaryService,
+} from '../../shared/types.ts'
 import { api } from '../api.ts'
 import { LEAD_STATUSES, LIFECYCLE_STAGES, lifecycleLabel } from '../utils.ts'
 
@@ -48,15 +63,19 @@ export function QuickCreateModal({
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  // Contact fields
+  // Contact fields (exact website form fields — no Job Title)
   const [firstName, setFirstName] = useState('')
   const [lastName, setLastName] = useState('')
   const [email, setEmail] = useState('')
   const [phone, setPhone] = useState('')
-  const [jobTitle, setJobTitle] = useState('')
+  const [clientType, setClientType] = useState<ClientType | ''>('')
+  const [booksBehind, setBooksBehind] = useState<BooksBehind | ''>('')
+  const [currentSoftware, setCurrentSoftware] = useState<CurrentSoftware | ''>('')
+  const [primaryService, setPrimaryService] = useState<PrimaryService | ''>('')
+  const [helpMessage, setHelpMessage] = useState('')
   const [lifecycle, setLifecycle] = useState('lead')
   const [leadStatus, setLeadStatus] = useState('new')
-  const [source, setSource] = useState('Inbound Demo')
+  const [source, setSource] = useState('Website — Contact Us')
 
   // Company fields
   const [companyName, setCompanyName] = useState('')
@@ -143,7 +162,12 @@ export function QuickCreateModal({
           last_name: lastName,
           email,
           phone,
-          job_title: jobTitle,
+          client_type: (clientType || null) as ClientType | null,
+          books_behind: (booksBehind || null) as BooksBehind | null,
+          current_software: (currentSoftware || null) as CurrentSoftware | null,
+          primary_service: (primaryService || null) as PrimaryService | null,
+          help_message: helpMessage.trim() || null,
+          consent: 1,
           lifecycle_stage: lifecycle as Contact['lifecycle_stage'],
           lead_status: leadStatus as Contact['lead_status'],
           source,
@@ -154,7 +178,11 @@ export function QuickCreateModal({
         setLastName('')
         setEmail('')
         setPhone('')
-        setJobTitle('')
+        setClientType('')
+        setBooksBehind('')
+        setCurrentSoftware('')
+        setPrimaryService('')
+        setHelpMessage('')
         onCreated('Contact created successfully')
       } else if (kind === 'company') {
         await api.createCompany({
@@ -318,19 +346,18 @@ export function QuickCreateModal({
                     />
                   </div>
                   <div className="form-field">
-                    <label>Last Name *</label>
+                    <label>Last Name</label>
                     <input
                       className="input"
-                      required
                       value={lastName}
                       onChange={(e) => setLastName(e.target.value)}
-                      placeholder="Rivera"
+                      placeholder="Rivera (optional)"
                     />
                   </div>
                 </div>
                 <div className="form-grid-2">
                   <div className="form-field">
-                    <label>Work Email *</label>
+                    <label>Email *</label>
                     <input
                       className="input"
                       type="email"
@@ -341,9 +368,10 @@ export function QuickCreateModal({
                     />
                   </div>
                   <div className="form-field">
-                    <label>Phone</label>
+                    <label>Phone *</label>
                     <input
                       className="input"
+                      required
                       value={phone}
                       onChange={(e) => setPhone(e.target.value)}
                       placeholder="+1 (415) 555-0199"
@@ -352,16 +380,7 @@ export function QuickCreateModal({
                 </div>
                 <div className="form-grid-2">
                   <div className="form-field">
-                    <label>Job Title</label>
-                    <input
-                      className="input"
-                      value={jobTitle}
-                      onChange={(e) => setJobTitle(e.target.value)}
-                      placeholder="VP of Revenue Operations"
-                    />
-                  </div>
-                  <div className="form-field">
-                    <label>Company</label>
+                    <label>Business / Firm Name</label>
                     <select
                       className="select"
                       value={selectedCompanyId}
@@ -375,6 +394,78 @@ export function QuickCreateModal({
                       ))}
                     </select>
                   </div>
+                  <div className="form-field">
+                    <label>I am a</label>
+                    <select
+                      className="select"
+                      value={clientType}
+                      onChange={(e) => setClientType(e.target.value as ClientType | '')}
+                    >
+                      <option value="">—</option>
+                      {CLIENT_TYPE_OPTIONS.map((opt) => (
+                        <option key={opt} value={opt}>
+                          {opt}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+                <div className="form-grid-2">
+                  <div className="form-field">
+                    <label>Are your books currently behind?</label>
+                    <select
+                      className="select"
+                      value={booksBehind}
+                      onChange={(e) => setBooksBehind(e.target.value as BooksBehind | '')}
+                    >
+                      <option value="">—</option>
+                      {BOOKS_BEHIND_OPTIONS.map((opt) => (
+                        <option key={opt} value={opt}>
+                          {opt}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="form-field">
+                    <label>Current software</label>
+                    <select
+                      className="select"
+                      value={currentSoftware}
+                      onChange={(e) => setCurrentSoftware(e.target.value as CurrentSoftware | '')}
+                    >
+                      <option value="">—</option>
+                      {CURRENT_SOFTWARE_OPTIONS.map((opt) => (
+                        <option key={opt} value={opt}>
+                          {opt}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+                <div className="form-field">
+                  <label>Primary service</label>
+                  <select
+                    className="select"
+                    value={primaryService}
+                    onChange={(e) => setPrimaryService(e.target.value as PrimaryService | '')}
+                  >
+                    <option value="">—</option>
+                    {PRIMARY_SERVICE_OPTIONS.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="form-field">
+                  <label>What would you like help with?</label>
+                  <textarea
+                    className="textarea"
+                    rows={2}
+                    value={helpMessage}
+                    onChange={(e) => setHelpMessage(e.target.value)}
+                    placeholder="Optional notes from the lead..."
+                  />
                 </div>
                 <div className="form-grid-2">
                   <div className="form-field">

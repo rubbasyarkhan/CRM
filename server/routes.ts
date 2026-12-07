@@ -513,12 +513,26 @@ export function createApiRouter(db: DatabaseSync): express.Router {
   router.get('/contacts/export.csv', (_req, res) => {
     const rows = db
       .prepare(
-        `SELECT c.id, c.first_name, c.last_name, c.email, c.phone, c.job_title,
+        `SELECT c.id, c.first_name, c.last_name, c.email, c.phone,
+                COALESCE(co.name, '') as business_name,
+                COALESCE(c.client_type, '') as client_type,
+                COALESCE(c.books_behind, '') as books_behind,
+                COALESCE(c.current_software, '') as current_software,
+                COALESCE(c.primary_service, '') as primary_service,
+                COALESCE(c.help_message, '') as help_message,
+                c.consent,
                 c.lifecycle_stage, c.lead_status, c.source,
-                COALESCE(co.name, '') as company, COALESCE(o.name, '') as owner,
+                COALESCE(o.name, '') as owner,
                 COALESCE(ca.lead_type, '') as lead_type,
                 COALESCE(ca.traffic_source, '') as traffic_source,
                 COALESCE(ca.form_source, '') as form_source,
+                COALESCE(ca.utm_source, '') as utm_source,
+                COALESCE(ca.utm_medium, '') as utm_medium,
+                COALESCE(ca.utm_campaign, '') as utm_campaign,
+                COALESCE(ca.gclid, '') as gclid,
+                COALESCE(ca.fbclid, '') as fbclid,
+                COALESCE(ca.landing_url, '') as landing_url,
+                COALESCE(ca.referrer, '') as referrer,
                 c.created_at
          FROM contacts c
          LEFT JOIN companies co ON co.id = c.company_id
@@ -534,15 +548,27 @@ export function createApiRouter(db: DatabaseSync): express.Router {
         'last_name',
         'email',
         'phone',
-        'job_title',
+        'business_name',
+        'client_type',
+        'books_behind',
+        'current_software',
+        'primary_service',
+        'help_message',
+        'consent',
         'lifecycle_stage',
         'lead_status',
         'source',
-        'company',
         'owner',
         'lead_type',
         'traffic_source',
         'form_source',
+        'utm_source',
+        'utm_medium',
+        'utm_campaign',
+        'gclid',
+        'fbclid',
+        'landing_url',
+        'referrer',
         'created_at',
       ],
       rows
@@ -566,10 +592,10 @@ export function createApiRouter(db: DatabaseSync): express.Router {
 
     if (search) {
       clauses.push(
-        '(c.first_name LIKE ? OR c.last_name LIKE ? OR c.email LIKE ? OR c.job_title LIKE ? OR co.name LIKE ?)'
+        '(c.first_name LIKE ? OR c.last_name LIKE ? OR c.email LIKE ? OR c.phone LIKE ? OR co.name LIKE ? OR COALESCE(c.current_software, \'\') LIKE ? OR COALESCE(c.primary_service, \'\') LIKE ?)'
       )
       const like = `%${search}%`
-      params.push(like, like, like, like, like)
+      params.push(like, like, like, like, like, like, like)
     }
     if (lifecycle && lifecycle !== 'all') {
       clauses.push('c.lifecycle_stage = ?')
@@ -602,6 +628,13 @@ export function createApiRouter(db: DatabaseSync): express.Router {
                 ca.lead_type as lead_type,
                 ca.traffic_source as traffic_source,
                 ca.form_source as form_source,
+                ca.utm_source as utm_source,
+                ca.utm_medium as utm_medium,
+                ca.utm_campaign as utm_campaign,
+                ca.gclid as gclid,
+                ca.fbclid as fbclid,
+                ca.landing_url as landing_url,
+                ca.referrer as referrer,
                 (SELECT COUNT(*) FROM deals d WHERE d.contact_id = c.id) as deal_count,
                 MIN(100,
                   (CASE c.lifecycle_stage
@@ -712,7 +745,7 @@ export function createApiRouter(db: DatabaseSync): express.Router {
   router.post('/contacts', (req, res) => {
     const {
       first_name,
-      last_name,
+      last_name = '',
       email,
       phone = '',
       job_title = '',
@@ -721,24 +754,53 @@ export function createApiRouter(db: DatabaseSync): express.Router {
       source = 'Direct Entry',
       company_id = null,
       owner_id = 1,
+      client_type = null,
+      books_behind = null,
+      current_software = null,
+      primary_service = null,
+      help_message = null,
+      consent = 0,
     } = req.body ?? {}
 
-    if (!first_name?.trim() || !last_name?.trim() || !email?.trim()) {
-      res.status(400).json({ error: 'first_name, last_name, and email are required' })
+    if (!first_name?.trim() || !email?.trim()) {
+      res.status(400).json({ error: 'first_name and email are required' })
       return
     }
 
     const now = new Date().toISOString()
     try {
+      const normalizedClientType =
+        client_type && (CLIENT_TYPE_OPTIONS as readonly string[]).includes(String(client_type))
+          ? String(client_type)
+          : null
+      const normalizedBooksBehind =
+        books_behind && (BOOKS_BEHIND_OPTIONS as readonly string[]).includes(String(books_behind))
+          ? String(books_behind)
+          : null
+      const normalizedSoftware =
+        current_software &&
+        (CURRENT_SOFTWARE_OPTIONS as readonly string[]).includes(String(current_software))
+          ? String(current_software)
+          : null
+      const normalizedService =
+        primary_service &&
+        (PRIMARY_SERVICE_OPTIONS as readonly string[]).includes(String(primary_service))
+          ? String(primary_service)
+          : null
+      const normalizedHelp = help_message ? String(help_message).trim().slice(0, 2000) : null
+      const consentFlag = consent ? 1 : 0
+
       const result = db
         .prepare(
           `INSERT INTO contacts
-            (first_name, last_name, email, phone, job_title, lifecycle_stage, lead_status, source, company_id, owner_id, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            (first_name, last_name, email, phone, job_title, lifecycle_stage, lead_status, source,
+             company_id, owner_id, client_type, books_behind, current_software, primary_service,
+             help_message, consent, consent_at, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .run(
           first_name.trim(),
-          last_name.trim(),
+          String(last_name ?? '').trim(),
           email.trim().toLowerCase(),
           String(phone).trim(),
           String(job_title).trim(),
@@ -747,6 +809,13 @@ export function createApiRouter(db: DatabaseSync): express.Router {
           source,
           company_id ? Number(company_id) : null,
           owner_id ? Number(owner_id) : 1,
+          normalizedClientType,
+          normalizedBooksBehind,
+          normalizedSoftware,
+          normalizedService,
+          normalizedHelp,
+          consentFlag,
+          consentFlag ? now : null,
           now,
           now
         )
