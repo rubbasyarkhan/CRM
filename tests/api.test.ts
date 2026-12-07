@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHmac } from 'node:crypto'
 import type { AddressInfo } from 'node:net'
 import { after, before, describe, it } from 'node:test'
 import { DatabaseSync } from 'node:sqlite'
@@ -22,7 +23,7 @@ describe('PulseCRM API End-to-End Integration Tests', () => {
   let closeServer: () => Promise<void>
 
   before(async () => {
-    const { app, db } = createApp(':memory:')
+    const { app, db } = createApp(':memory:', { seedDemo: true })
     await new Promise<void>((resolve) => {
       const server = app.listen(0, () => {
         const addr = server.address() as AddressInfo
@@ -1312,5 +1313,257 @@ describe('PulseCRM API End-to-End Integration Tests', () => {
     const reapplied = runMigrations(migDb)
     assert.deepEqual(reapplied, ['001_lead_source_tracking'])
     migDb.close()
+  })
+})
+
+describe('Clean Workspace, Real Integrations & Meta Lead Ads Webhook Suite', () => {
+  let baseUrl = ''
+  let closeServer: () => Promise<void>
+  let rawDb: DatabaseSync
+
+  before(async () => {
+    // Default createApp(':memory:') must start 100% clean with ZERO dummy records
+    const created = createApp(':memory:')
+    rawDb = created.db
+    await new Promise<void>((resolve) => {
+      const server = created.app.listen(0, () => {
+        const addr = server.address() as AddressInfo
+        baseUrl = `http://127.0.0.1:${addr.port}`
+        closeServer = () =>
+          new Promise<void>((res, rej) => {
+            server.close((err) => {
+              created.db.close()
+              if (err) rej(err)
+              else res()
+            })
+          })
+        resolve()
+      })
+    })
+  })
+
+  after(async () => {
+    if (closeServer) await closeServer()
+  })
+
+  async function reqJson<T>(path: string, init?: RequestInit): Promise<{ status: number; data: T }> {
+    const res = await fetch(`${baseUrl}${path}`, {
+      headers: { 'Content-Type': 'application/json' },
+      ...init,
+    })
+    const data = (await res.json()) as T
+    return { status: res.status, data }
+  }
+
+  it('starts clean by default with zero dummy records and zero pre-connected integrations', async () => {
+    const health = await reqJson<{
+      status: string
+      database: string
+      counts: { contacts: number; companies: number; deals: number; tickets: number }
+    }>('/api/health')
+    assert.equal(health.status, 200)
+    assert.equal(health.data.database, 'sqlite')
+    assert.equal(health.data.counts.contacts, 0)
+    assert.equal(health.data.counts.companies, 0)
+    assert.equal(health.data.counts.deals, 0)
+    assert.equal(health.data.counts.tickets, 0)
+
+    const integrations = await reqJson<Array<{ slug: string; status: string; sync_count: number }>>(
+      '/api/integrations'
+    )
+    assert.equal(integrations.status, 200)
+    assert.equal(integrations.data.length, 24)
+    assert.equal(
+      integrations.data.filter((a) => a.status === 'connected').length,
+      0,
+      'No integrations should be fake pre-connected on clean startup'
+    )
+
+    const webhooks = await reqJson<Array<{ id: number }>>('/api/webhooks')
+    assert.equal(webhooks.status, 200)
+    assert.equal(webhooks.data.length, 0)
+  })
+
+  it('validates integration credentials and preserves masked secrets across re-configuration', async () => {
+    // Reject empty config
+    const emptyConnect = await reqJson<{ error: string }>('/api/integrations/stripe/connect', {
+      method: 'POST',
+      body: JSON.stringify({ config: {} }),
+    })
+    assert.equal(emptyConnect.status, 400)
+
+    // Reject Slack without webhook_url
+    const badSlack = await reqJson<{ error: string }>('/api/integrations/slack/connect', {
+      method: 'POST',
+      body: JSON.stringify({ config: { channel: '#sales' } }),
+    })
+    assert.equal(badSlack.status, 400)
+
+    // Reject WhatsApp without phone_number_id
+    const badWa = await reqJson<{ error: string }>('/api/integrations/whatsapp/connect', {
+      method: 'POST',
+      body: JSON.stringify({ config: { access_token: 'EAAG_test_token_123456' } }),
+    })
+    assert.equal(badWa.status, 400)
+
+    // Connect Stripe with real secret, then re-save with masked bullets unchanged
+    const firstConnect = await reqJson<{ status: string; config: Record<string, string> }>(
+      '/api/integrations/stripe/connect',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          config: { account_label: 'Live', api_key: 'sk_live_real_secret_key_7788' },
+        }),
+      }
+    )
+    assert.equal(firstConnect.status, 200)
+    assert.ok(firstConnect.data.config.api_key.includes('••••'))
+
+    const secondConnect = await reqJson<{ status: string; config: Record<string, string> }>(
+      '/api/integrations/stripe/connect',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          config: { account_label: 'Live Updated', api_key: firstConnect.data.config.api_key },
+        }),
+      }
+    )
+    assert.equal(secondConnect.status, 200)
+
+    // Confirm underlying DB secret was preserved and NOT overwritten with ••••
+    const row = rawDb
+      .prepare('SELECT config_json FROM integrations WHERE slug = ?')
+      .get('stripe') as { config_json: string }
+    const stored = JSON.parse(row.config_json) as Record<string, string>
+    assert.equal(stored.api_key, 'sk_live_real_secret_key_7788')
+    assert.equal(stored.account_label, 'Live Updated')
+  })
+
+  it('verifies Meta webhook handshake, validates X-Hub-Signature-256, and ingests Meta leads into separated Contact + Attribution tables', async () => {
+    const appSecret = 'meta_test_app_secret_987654321'
+    const verifyToken = 'meta_verify_outsource_2026'
+
+    // Connect Meta Lead Ads connector
+    const connectMeta = await reqJson<{ status: string; config: Record<string, string> }>(
+      '/api/integrations/meta_lead_ads/connect',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          config: {
+            page_id: '100200300400',
+            app_secret: appSecret,
+            verify_token: verifyToken,
+            pixel_id: '555666777',
+          },
+        }),
+      }
+    )
+    assert.equal(connectMeta.status, 200)
+    assert.equal(connectMeta.data.status, 'connected')
+
+    // GET /api/webhooks/meta rejects wrong token
+    const badVerify = await fetch(
+      `${baseUrl}/api/webhooks/meta?hub.mode=subscribe&hub.verify_token=wrong_token&hub.challenge=chal_999`
+    )
+    assert.equal(badVerify.status, 403)
+
+    // GET /api/webhooks/meta succeeds with matching token and returns raw challenge text
+    const okVerify = await fetch(
+      `${baseUrl}/api/webhooks/meta?hub.mode=subscribe&hub.verify_token=${verifyToken}&hub.challenge=chal_999`
+    )
+    assert.equal(okVerify.status, 200)
+    assert.equal(await okVerify.text(), 'chal_999')
+
+    // POST /api/webhooks/meta with invalid X-Hub-Signature-256 is rejected with 401
+    const leadPayload = JSON.stringify({
+      email: 'sarah.meta@bookkeepclient.com',
+      first_name: 'Sarah',
+      last_name: 'Malik',
+      phone: '+1 555-800-1122',
+      business_name: 'Malik Retail LLC',
+      books_behind: 'Yes',
+      campaign_name: 'Meta_Bookkeeping_Q4',
+      ad_name: 'Catchup_Carousel_01',
+      fbclid: 'IwAR_meta_lead_click_1',
+    })
+
+    const badSigRes = await fetch(`${baseUrl}/api/webhooks/meta`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Hub-Signature-256': 'sha256=deadbeef',
+      },
+      body: leadPayload,
+    })
+    assert.equal(badSigRes.status, 401)
+
+    // POST /api/webhooks/meta with valid HMAC-SHA256 signature ingests lead
+    const validSig =
+      'sha256=' + createHmac('sha256', appSecret).update(leadPayload).digest('hex')
+    const okMetaPost = await fetch(`${baseUrl}/api/webhooks/meta`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Hub-Signature-256': validSig,
+      },
+      body: leadPayload,
+    })
+    assert.equal(okMetaPost.status, 201)
+    const metaResult = (await okMetaPost.json()) as {
+      received: boolean
+      captured: number
+      created: number
+      contactIds: number[]
+    }
+    assert.equal(metaResult.received, true)
+    assert.equal(metaResult.captured, 1)
+    assert.equal(metaResult.created, 1)
+    assert.equal(metaResult.contactIds.length, 1)
+
+    // Verify Contact Information and Attribution are stored separately with paid + meta
+    const detail = await reqJson<{
+      record: {
+        first_name: string
+        email: string
+        phone: string
+        company_name: string
+        books_behind: string
+        job_title: string
+        consent: number
+      }
+      attribution: {
+        form_source: string
+        lead_type: string
+        traffic_source: string
+        utm_source: string
+        utm_campaign: string
+        fbclid: string
+      }
+    }>(`/api/contacts/${metaResult.contactIds[0]}`)
+    assert.equal(detail.status, 200)
+    assert.equal(detail.data.record.first_name, 'Sarah')
+    assert.equal(detail.data.record.company_name, 'Malik Retail LLC')
+    assert.equal(detail.data.record.books_behind, 'Yes')
+    assert.equal(detail.data.record.job_title, '')
+    assert.equal(detail.data.record.consent, 1)
+    assert.equal(detail.data.attribution.lead_type, 'paid')
+    assert.equal(detail.data.attribution.traffic_source, 'meta')
+    assert.equal(detail.data.attribution.form_source, 'landing_page')
+    assert.equal(detail.data.attribution.utm_campaign, 'Meta_Bookkeeping_Q4')
+    assert.equal(detail.data.attribution.fbclid, 'IwAR_meta_lead_click_1')
+
+    // POST /api/admin/clear-all wipes all records and disconnects all integrations cleanly
+    const cleared = await reqJson<{ cleared: boolean }>('/api/admin/clear-all', { method: 'POST' })
+    assert.equal(cleared.status, 200)
+    assert.equal(cleared.data.cleared, true)
+
+    const healthAfter = await reqJson<{
+      counts: { contacts: number; companies: number; deals: number; tickets: number }
+    }>('/api/health')
+    assert.equal(healthAfter.data.counts.contacts, 0)
+    assert.equal(healthAfter.data.counts.companies, 0)
+
+    const appsAfter = await reqJson<Array<{ status: string }>>('/api/integrations')
+    assert.equal(appsAfter.data.filter((a) => a.status === 'connected').length, 0)
   })
 })

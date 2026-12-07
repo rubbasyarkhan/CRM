@@ -146,7 +146,7 @@ Base URL: `/api` (proxied automatically by Vite in development from `:5173` → 
 ### Marketing, Automation & Integrations
 - **Campaigns**: `GET /api/campaigns`, `POST /api/campaigns`, `POST /api/campaigns/:id/send`, `DELETE /api/campaigns/:id`
 - **Workflows**: `GET /api/workflows`, `POST /api/workflows`, `PATCH /api/workflows/:id`, `POST /api/workflows/:id/run`, `DELETE /api/workflows/:id`
-- **Integrations & Webhooks**: `GET /api/integrations`, `POST /api/integrations/:slug/connect`, `POST /api/integrations/:slug/sync`, `POST /api/integrations/:slug/disconnect`, `GET/POST/PATCH/DELETE /api/webhooks`, `POST /api/webhooks/:id/test`, `POST /api/webhooks/inbound/lead`
+- **Integrations & Webhooks**: `GET /api/integrations`, `POST /api/integrations/:slug/connect` (secret-preserving merge + required credential validation), `POST /api/integrations/:slug/sync` (real live API sync for Meta Graph API v21.0, WhatsApp Cloud, Slack, Microsoft Teams, Calendly, Stripe, GitHub), `POST /api/integrations/:slug/disconnect`, `GET/POST/PATCH/DELETE /api/webhooks`, `POST /api/webhooks/:id/test` (live HMAC-SHA256 HTTP delivery), `POST /api/webhooks/inbound/lead`, `GET /api/webhooks/meta` (Meta subscription challenge verification), `POST /api/webhooks/meta` (`X-Hub-Signature-256` verification + Meta Lead Ads ingestion into separated `contacts` + `contact_attributions`), `POST /api/admin/clear-all` (100% clean workspace reset)
 
 ---
 

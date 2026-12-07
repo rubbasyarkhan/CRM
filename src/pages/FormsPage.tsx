@@ -102,8 +102,10 @@ export function FormsPage({ refreshKey, onChanged }: FormsPageProps) {
   }
 
   function copySnippet(form: LeadForm) {
+    const origin =
+      typeof window !== 'undefined' ? window.location.origin : 'https://pulsecrm-one.vercel.app'
     const html = `<!-- PulseCRM Embeddable Lead Form: ${form.name} -->
-<form onsubmit="event.preventDefault();fetch('http://localhost:4000/api/forms/public/${form.slug}/submit',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.fromEntries(new FormData(event.target)))}).then(r=>r.json()).then(d=>{alert('Thank you!');if(d.redirectUrl)location.href=d.redirectUrl;});">
+<form onsubmit="event.preventDefault();fetch('${origin}/api/forms/public/${form.slug}/submit',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.fromEntries(new FormData(event.target)))}).then(r=>r.json()).then(d=>{alert('Thank you!');if(d.redirectUrl)location.href=d.redirectUrl;});">
   <h3>${form.headline}</h3>
   <input name="first_name" placeholder="First Name" required />
   <input name="email" type="email" placeholder="Work Email" required />

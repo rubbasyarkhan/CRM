@@ -23,7 +23,7 @@ import {
 } from '../shared/leadTrackingConstants.ts'
 import { dispatchOutboundWebhooks } from './integrationsRoutes.ts'
 import { logAudit } from './security.ts'
-import { seedDatabase } from './seed.ts'
+import { initializeCleanWorkspace, seedDatabase } from './seed.ts'
 
 function csvEscape(value: unknown): string {
   const str = String(value ?? '')
@@ -216,9 +216,14 @@ export function createApiRouter(db: DatabaseSync): express.Router {
     const companies = (db.prepare('SELECT COUNT(*) as c FROM companies').get() as { c: number }).c
     const deals = (db.prepare('SELECT COUNT(*) as c FROM deals').get() as { c: number }).c
     const tickets = (db.prepare('SELECT COUNT(*) as c FROM tickets').get() as { c: number }).c
+    const isVercelEphemeral = Boolean(process.env.VERCEL && !process.env.CRM_DB_PATH)
     res.json({
       status: 'ok',
       database: 'sqlite',
+      storage: isVercelEphemeral
+        ? 'SQLite (node:sqlite) — Ephemeral Vercel /tmp'
+        : process.env.CRM_DB_PATH || 'SQLite (node:sqlite) — Local data/crm.sqlite',
+      ephemeral: isVercelEphemeral,
       counts: { contacts, companies, deals, tickets },
     })
   })
@@ -2075,6 +2080,18 @@ export function createApiRouter(db: DatabaseSync): express.Router {
   })
 
   // ==================== ADMIN ====================
+  router.post('/admin/clear-all', (req, res) => {
+    initializeCleanWorkspace(db, true)
+    logAudit(db, {
+      actorName: 'Admin',
+      action: 'admin.clear_all',
+      resourceType: 'workspace',
+      details: 'Cleared all CRM records and reset integrations to disconnected clean state',
+      ipAddress: req.ip || '',
+    })
+    res.json({ cleared: true, message: 'All dummy data cleared. Workspace is now clean.' })
+  })
+
   router.post('/admin/reset-demo', (req, res) => {
     seedDatabase(db, true)
     logAudit(db, {

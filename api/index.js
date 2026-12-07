@@ -727,6 +727,7 @@ function enforceAuthIfEnabled(db) {
       "/webhooks/inbound/lead",
       "/webhooks/calendly",
       "/webhooks/mail/inbound",
+      "/webhooks/meta",
       "/intake/website-form"
     ];
     if (publicPaths.some((p) => req.path === p) || req.path.startsWith("/forms/public/")) {
@@ -799,23 +800,59 @@ function dispatchOutboundWebhooks(db, eventName, payload, summary) {
       data: payload
     });
     const signature = signWebhookPayload(hook.signing_secret, body);
-    db.prepare(
+    const delRes = db.prepare(
       `INSERT INTO webhook_deliveries
-        (webhook_id, event_name, payload_summary, signature, status_code, success, response_note, delivered_at)
-       VALUES (?, ?, ?, ?, 200, 1, ?, ?)`
+          (webhook_id, event_name, payload_summary, signature, status_code, success, response_note, delivered_at)
+         VALUES (?, ?, ?, ?, 200, 1, ?, ?)`
     ).run(
       hook.id,
       eventName,
       summary,
       signature.slice(0, 26) + "\u2026",
-      "Signed HMAC-SHA256 event queued & delivered",
+      "Signed HMAC-SHA256 event queued",
       now
     );
+    const deliveryId = Number(delRes.lastInsertRowid);
     db.prepare(
       `UPDATE webhooks
        SET delivery_count = delivery_count + 1, last_status = 200, last_triggered_at = ?
        WHERE id = ?`
     ).run(now, hook.id);
+    const isPlaceholderHost = hook.target_url.includes("example.com") || hook.target_url.includes("pulsecrm-demo");
+    if (!isPlaceholderHost && isSafeExternalUrl(hook.target_url)) {
+      void fetch(hook.target_url, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-PulseCRM-Event": eventName,
+          "X-PulseCRM-Signature": signature
+        },
+        body,
+        signal: AbortSignal.timeout(5e3)
+      }).then((resp) => {
+        try {
+          db.prepare(
+            `UPDATE webhook_deliveries SET status_code = ?, success = ?, response_note = ? WHERE id = ?`
+          ).run(
+            resp.status,
+            resp.ok ? 1 : 0,
+            resp.ok ? `Delivered (HTTP ${resp.status})` : `Remote returned HTTP ${resp.status}`,
+            deliveryId
+          );
+          db.prepare(`UPDATE webhooks SET last_status = ? WHERE id = ?`).run(resp.status, hook.id);
+        } catch {
+        }
+      }).catch((err) => {
+        try {
+          const msg = err instanceof Error ? err.message : "Network error";
+          db.prepare(
+            `UPDATE webhook_deliveries SET status_code = 0, success = 0, response_note = ? WHERE id = ?`
+          ).run(`Delivery failed: ${msg.slice(0, 140)}`, deliveryId);
+          db.prepare(`UPDATE webhooks SET last_status = 0 WHERE id = ?`).run(hook.id);
+        } catch {
+        }
+      });
+    }
   }
   return matchedCount;
 }
@@ -827,13 +864,15 @@ function createSecurityAndIntegrationsRouter(db) {
     const activeApiKeys = db.prepare("SELECT COUNT(*) as c FROM api_keys WHERE revoked_at IS NULL").get().c;
     const enforceAuth = process.env.CRM_ENFORCE_AUTH === "true" || getWorkspaceSetting(db, "enforce_auth", "0") === "1";
     const inboundWebhookToken = getWorkspaceSetting(db, "inbound_webhook_token", "");
+    const metaVerifyToken = getWorkspaceSetting(db, "meta_verify_token", "");
     const payload = {
       authenticated: Boolean(req.auth?.user),
       user: req.auth?.user ?? null,
       enforceAuth,
       activeSessions,
       activeApiKeys,
-      inboundWebhookToken
+      inboundWebhookToken,
+      metaVerifyToken
     };
     res.json(payload);
   });
@@ -1088,6 +1127,151 @@ function createSecurityAndIntegrationsRouter(db) {
     const rows = db.prepare(`SELECT * FROM integrations ${where} ORDER BY status ASC, name ASC`).all(...params);
     res.json(rows.map(hydrateIntegration));
   });
+  function parseStoredConfig(configJson) {
+    try {
+      const parsed = JSON.parse(configJson || "{}");
+      const clean = {};
+      for (const [k, v] of Object.entries(parsed)) {
+        clean[k] = String(v ?? "");
+      }
+      return clean;
+    } catch {
+      return {};
+    }
+  }
+  function upsertMetaLeadRecord(lead) {
+    const email = String(lead.email ?? "").trim().toLowerCase();
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) return null;
+    const now = (/* @__PURE__ */ new Date()).toISOString();
+    let firstName = String(lead.firstName ?? "").trim();
+    let lastName = String(lead.lastName ?? "").trim();
+    if (!firstName && lead.fullName) {
+      const parts = String(lead.fullName).trim().split(/\s+/);
+      firstName = parts[0] ?? "";
+      lastName = parts.slice(1).join(" ");
+    }
+    if (!firstName) {
+      firstName = email.split("@")[0] || "Meta";
+    }
+    const phone = String(lead.phone ?? "").trim();
+    const businessName = String(lead.businessName ?? "").trim();
+    const booksBehind = lead.booksBehind && /^yes$/i.test(lead.booksBehind.trim()) ? "Yes" : lead.booksBehind && /^no$/i.test(lead.booksBehind.trim()) ? "No" : null;
+    let companyId = null;
+    if (businessName) {
+      const existingCo = db.prepare("SELECT id FROM companies WHERE LOWER(name) = LOWER(?)").get(businessName);
+      if (existingCo) {
+        companyId = existingCo.id;
+      } else {
+        const domain = email.split("@")[1] || "";
+        const coRes = db.prepare(
+          `INSERT INTO companies (name, domain, industry, lifecycle_stage, owner_id, created_at, updated_at)
+             VALUES (?, ?, 'Accounting & Finance', 'lead', 1, ?, ?)`
+        ).run(businessName, domain, now, now);
+        companyId = Number(coRes.lastInsertRowid);
+      }
+    }
+    const existingContact = db.prepare("SELECT id FROM contacts WHERE LOWER(email) = ?").get(email);
+    let contactId = 0;
+    let created = false;
+    if (existingContact) {
+      contactId = existingContact.id;
+      db.prepare(
+        `UPDATE contacts
+         SET phone = COALESCE(NULLIF(?, ''), phone),
+             company_id = COALESCE(?, company_id),
+             books_behind = COALESCE(?, books_behind),
+             client_type = COALESCE(?, client_type),
+             current_software = COALESCE(?, current_software),
+             primary_service = COALESCE(?, primary_service),
+             help_message = COALESCE(?, help_message),
+             consent = 1,
+             consent_at = COALESCE(consent_at, ?),
+             updated_at = ?
+         WHERE id = ?`
+      ).run(
+        phone,
+        companyId,
+        booksBehind,
+        lead.clientType || null,
+        lead.currentSoftware || null,
+        lead.primaryService || null,
+        lead.helpMessage || null,
+        now,
+        now,
+        contactId
+      );
+    } else {
+      const ctRes = db.prepare(
+        `INSERT INTO contacts
+            (first_name, last_name, email, phone, job_title, lifecycle_stage, lead_status, source,
+             company_id, owner_id, client_type, books_behind, current_software, primary_service,
+             help_message, consent, consent_at, created_at, updated_at)
+           VALUES (?, ?, ?, ?, '', 'lead', 'new', 'Meta Lead Ads', ?, 1, ?, ?, ?, ?, ?, 1, ?, ?, ?)`
+      ).run(
+        firstName,
+        lastName,
+        email,
+        phone,
+        companyId,
+        lead.clientType || null,
+        booksBehind,
+        lead.currentSoftware || null,
+        lead.primaryService || null,
+        lead.helpMessage || null,
+        now,
+        now,
+        now
+      );
+      contactId = Number(ctRes.lastInsertRowid);
+      created = true;
+    }
+    const existingAttr = db.prepare("SELECT id FROM contact_attributions WHERE contact_id = ?").get(contactId);
+    if (!existingAttr) {
+      db.prepare(
+        `INSERT INTO contact_attributions
+          (contact_id, form_source, lead_type, traffic_source, utm_source, utm_medium, utm_campaign,
+           utm_content, utm_term, gclid, fbclid, landing_url, referrer, first_touched_at, created_at, updated_at)
+         VALUES (?, 'landing_page', 'paid', 'meta', 'meta', 'paid_social', ?, ?, NULL, NULL, ?, ?, 'https://www.facebook.com/', ?, ?, ?)`
+      ).run(
+        contactId,
+        lead.campaignName?.trim() || lead.formName?.trim() || "meta_lead_ads",
+        lead.adName?.trim() || null,
+        lead.fbclid?.trim() || lead.leadgenId?.trim() || null,
+        "https://outsourceaccountants.com/bookkeeping-offer/",
+        now,
+        now,
+        now
+      );
+    }
+    db.prepare(
+      `INSERT INTO activities (type, subject, body, contact_id, company_id, owner_id, created_at)
+       VALUES ('note', 'Meta Lead Ad Captured', ?, ?, ?, 1, ?)`
+    ).run(
+      `Captured via Meta Lead Ads${lead.campaignName ? ` (${lead.campaignName})` : ""}: ${firstName} ${lastName} (${email}).`,
+      contactId,
+      companyId,
+      now
+    );
+    if (created) {
+      dispatchOutboundWebhooks(
+        db,
+        "contact.created",
+        { id: contactId, email, lead_type: "paid", traffic_source: "meta", form_source: "landing_page" },
+        `Meta Lead Ad captured: ${firstName} ${lastName} (${email})`
+      );
+    }
+    return { contactId, created };
+  }
+  function extractMetaFieldData(fieldData) {
+    const map = {};
+    if (!Array.isArray(fieldData)) return map;
+    for (const item of fieldData) {
+      const key = String(item.name ?? "").trim().toLowerCase();
+      const val = Array.isArray(item.values) ? String(item.values[0] ?? "").trim() : "";
+      if (key && val) map[key] = val;
+    }
+    return map;
+  }
   router.post("/integrations/:slug/connect", (req, res) => {
     const slug = String(req.params.slug);
     const existing = db.prepare("SELECT * FROM integrations WHERE slug = ?").get(slug);
@@ -1096,18 +1280,66 @@ function createSecurityAndIntegrationsRouter(db) {
       return;
     }
     const incomingConfig = req.body && typeof req.body.config === "object" && req.body.config !== null ? req.body.config : {};
-    if (incomingConfig.webhook_url && !isSafeExternalUrl(incomingConfig.webhook_url)) {
+    const prevConfig = parseStoredConfig(existing.config_json);
+    const mergedConfig = { ...prevConfig };
+    for (const [key, rawVal] of Object.entries(incomingConfig)) {
+      const val = String(rawVal ?? "").trim();
+      if (val.includes("\u2022\u2022\u2022\u2022") && prevConfig[key]) {
+        continue;
+      }
+      if (val) {
+        mergedConfig[key] = val;
+      } else {
+        delete mergedConfig[key];
+      }
+    }
+    if (Object.keys(mergedConfig).length === 0) {
+      res.status(400).json({
+        error: `Please provide valid credentials or configuration for ${existing.name} before connecting.`
+      });
+      return;
+    }
+    if (mergedConfig.webhook_url && !isSafeExternalUrl(mergedConfig.webhook_url)) {
       res.status(400).json({
         error: "Webhook URL must be a valid public http(s) URL (private/loopback hosts blocked for SSRF safety)"
+      });
+      return;
+    }
+    if (slug === "meta_lead_ads") {
+      if (!mergedConfig.access_token && !mergedConfig.verify_token && !mergedConfig.page_id) {
+        res.status(400).json({
+          error: "Meta Lead Ads requires a Page Access Token, Page ID, or Webhook Verify Token."
+        });
+        return;
+      }
+      if (mergedConfig.verify_token) {
+        setWorkspaceSetting(db, "meta_verify_token", mergedConfig.verify_token);
+      }
+    }
+    if (slug === "whatsapp" && (!mergedConfig.access_token || !mergedConfig.phone_number_id)) {
+      res.status(400).json({
+        error: "WhatsApp Business Cloud requires both Access Token and Phone Number ID."
+      });
+      return;
+    }
+    if (slug === "slack" && !mergedConfig.webhook_url) {
+      res.status(400).json({
+        error: "Slack requires a valid Incoming Webhook URL (https://hooks.slack.com/...)."
+      });
+      return;
+    }
+    if (slug === "microsoft_teams" && !mergedConfig.webhook_url) {
+      res.status(400).json({
+        error: "Microsoft Teams requires a valid Incoming Webhook URL."
       });
       return;
     }
     const now = (/* @__PURE__ */ new Date()).toISOString();
     db.prepare(
       `UPDATE integrations
-       SET status = 'connected', config_json = ?, connected_at = ?, last_synced_at = ?, sync_count = sync_count + 1, updated_at = ?
+       SET status = 'connected', config_json = ?, connected_at = COALESCE(connected_at, ?), last_synced_at = ?, updated_at = ?
        WHERE slug = ?`
-    ).run(JSON.stringify(incomingConfig), now, now, now, slug);
+    ).run(JSON.stringify(mergedConfig), now, now, now, slug);
     logAudit(db, {
       actorId: req.auth?.user?.id ?? 1,
       actorName: req.auth?.user?.name ?? "Admin",
@@ -1120,7 +1352,7 @@ function createSecurityAndIntegrationsRouter(db) {
     const updated = db.prepare("SELECT * FROM integrations WHERE slug = ?").get(slug);
     res.json(hydrateIntegration(updated));
   });
-  router.post("/integrations/:slug/sync", (req, res) => {
+  router.post("/integrations/:slug/sync", async (req, res) => {
     const slug = String(req.params.slug);
     const existing = db.prepare("SELECT * FROM integrations WHERE slug = ?").get(slug);
     if (!existing) {
@@ -1131,32 +1363,365 @@ function createSecurityAndIntegrationsRouter(db) {
       res.status(400).json({ error: `Connect ${existing.name} before syncing` });
       return;
     }
+    const cfg = parseStoredConfig(existing.config_json);
     const now = (/* @__PURE__ */ new Date()).toISOString();
+    let syncMessage = `${existing.name} credentials verified`;
+    try {
+      if (slug === "meta_lead_ads") {
+        const token = cfg.access_token || "";
+        if (!token) {
+          res.status(400).json({
+            error: "Meta Page Access Token is required to pull leads via Graph API. You can still receive real-time leads via /api/webhooks/meta."
+          });
+          return;
+        }
+        if (cfg.form_id) {
+          const url = `https://graph.facebook.com/v21.0/${encodeURIComponent(cfg.form_id)}/leads?fields=id,created_time,field_data,ad_name,campaign_name,form_id&limit=50&access_token=${encodeURIComponent(token)}`;
+          const metaRes = await fetch(url, { signal: AbortSignal.timeout(1e4) });
+          const metaBody = await metaRes.json();
+          if (!metaRes.ok) {
+            res.status(502).json({
+              error: `Meta Graph API error (${metaRes.status}): ${metaBody.error?.message || "Unable to fetch leads for this Form ID"}`
+            });
+            return;
+          }
+          let imported = 0;
+          for (const item of metaBody.data ?? []) {
+            const fields = extractMetaFieldData(item.field_data);
+            const saved = upsertMetaLeadRecord({
+              email: fields.email || fields.work_email,
+              firstName: fields.first_name,
+              lastName: fields.last_name,
+              fullName: fields.full_name,
+              phone: fields.phone_number || fields.phone,
+              businessName: fields.company_name || fields.business_name,
+              booksBehind: fields.books_behind || fields.are_your_books_currently_behind,
+              campaignName: item.campaign_name,
+              adName: item.ad_name,
+              leadgenId: item.id
+            });
+            if (saved) imported++;
+          }
+          syncMessage = `Meta Lead Ads synced ${imported} lead(s) from Form ${cfg.form_id}`;
+        } else {
+          const target = encodeURIComponent(cfg.page_id || "me");
+          const url = `https://graph.facebook.com/v21.0/${target}?fields=id,name&access_token=${encodeURIComponent(token)}`;
+          const metaRes = await fetch(url, { signal: AbortSignal.timeout(1e4) });
+          const metaBody = await metaRes.json();
+          if (!metaRes.ok) {
+            res.status(502).json({
+              error: `Meta Graph API error (${metaRes.status}): ${metaBody.error?.message || "Invalid Page Access Token"}`
+            });
+            return;
+          }
+          syncMessage = `Verified Meta Page "${metaBody.name || metaBody.id}". Add a Lead Form ID to pull historical leads or connect /api/webhooks/meta for real-time leads.`;
+        }
+      } else if (slug === "whatsapp") {
+        const url = `https://graph.facebook.com/v21.0/${encodeURIComponent(cfg.phone_number_id || "")}?fields=display_phone_number,verified_name&access_token=${encodeURIComponent(cfg.access_token || "")}`;
+        const waRes = await fetch(url, { signal: AbortSignal.timeout(1e4) });
+        const waBody = await waRes.json();
+        if (!waRes.ok) {
+          res.status(502).json({
+            error: `WhatsApp Cloud API error (${waRes.status}): ${waBody.error?.message || "Invalid token or Phone Number ID"}`
+          });
+          return;
+        }
+        syncMessage = `Verified WhatsApp Cloud number ${waBody.display_phone_number || cfg.phone_number_id} (${waBody.verified_name || "Connected"})`;
+      } else if (slug === "slack" || slug === "microsoft_teams") {
+        const hookUrl = cfg.webhook_url || "";
+        if (!hookUrl || !isSafeExternalUrl(hookUrl)) {
+          res.status(400).json({ error: `${existing.name} requires a valid public Incoming Webhook URL.` });
+          return;
+        }
+        const pingPayload = slug === "slack" ? { text: `PulseCRM connected to ${cfg.channel || "channel"} \u2014 live sync check passed.` } : { text: "PulseCRM connected to Microsoft Teams \u2014 live sync check passed." };
+        const hookRes = await fetch(hookUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(pingPayload),
+          signal: AbortSignal.timeout(8e3)
+        });
+        if (!hookRes.ok) {
+          res.status(502).json({
+            error: `${existing.name} webhook returned HTTP ${hookRes.status}`
+          });
+          return;
+        }
+        syncMessage = `Sent live test notification to ${existing.name} (HTTP ${hookRes.status})`;
+      } else if (slug === "calendly") {
+        const apiKey = cfg.api_key || "";
+        if (!apiKey) {
+          res.status(400).json({
+            error: "Add your Calendly Personal Access Token to pull events, or point Calendly webhooks to /api/webhooks/calendly."
+          });
+          return;
+        }
+        const meRes = await fetch("https://api.calendly.com/users/me", {
+          headers: { Authorization: `Bearer ${apiKey}` },
+          signal: AbortSignal.timeout(1e4)
+        });
+        const meData = await meRes.json();
+        if (!meRes.ok || !meData.resource?.uri) {
+          res.status(502).json({
+            error: `Calendly API error (${meRes.status}): ${meData.message || "Invalid Personal Access Token"}`
+          });
+          return;
+        }
+        const evRes = await fetch(
+          `https://api.calendly.com/scheduled_events?user=${encodeURIComponent(meData.resource.uri)}&count=20`,
+          {
+            headers: { Authorization: `Bearer ${apiKey}` },
+            signal: AbortSignal.timeout(1e4)
+          }
+        );
+        const evData = await evRes.json();
+        let syncedCount = 0;
+        for (const ev of evData.collection ?? []) {
+          const exists = db.prepare("SELECT id FROM meetings WHERE external_id = ?").get(ev.uri);
+          if (!exists) {
+            db.prepare(
+              `INSERT INTO meetings
+                (title, event_type, status, start_time, end_time, timezone, source, external_id, owner_id, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, 'UTC', 'calendly', ?, 1, ?, ?)`
+            ).run(
+              ev.name || "Calendly Meeting",
+              ev.name || "Calendly Event",
+              ev.status === "canceled" ? "canceled" : "scheduled",
+              ev.start_time,
+              ev.end_time,
+              ev.uri,
+              now,
+              now
+            );
+            syncedCount++;
+          }
+        }
+        syncMessage = `Verified Calendly (${meData.resource.name || "Account"}) and imported ${syncedCount} new scheduled meeting(s)`;
+      } else if (slug === "stripe") {
+        const apiKey = cfg.api_key || "";
+        if (!apiKey) {
+          res.status(400).json({ error: "Stripe Secret API Key (sk_...) is required to sync." });
+          return;
+        }
+        const stRes = await fetch("https://api.stripe.com/v1/customers?limit=20", {
+          headers: { Authorization: `Bearer ${apiKey}` },
+          signal: AbortSignal.timeout(1e4)
+        });
+        const stBody = await stRes.json();
+        if (!stRes.ok) {
+          res.status(502).json({
+            error: `Stripe API error (${stRes.status}): ${stBody.error?.message || "Invalid API key"}`
+          });
+          return;
+        }
+        let imported = 0;
+        for (const cust of stBody.data ?? []) {
+          const email = String(cust.email ?? "").trim().toLowerCase();
+          if (!email) continue;
+          const exists = db.prepare("SELECT id FROM contacts WHERE LOWER(email) = ?").get(email);
+          if (!exists) {
+            const parts = String(cust.name || email.split("@")[0]).trim().split(/\s+/);
+            db.prepare(
+              `INSERT INTO contacts
+                (first_name, last_name, email, phone, job_title, lifecycle_stage, lead_status, source, owner_id, created_at, updated_at)
+               VALUES (?, ?, ?, ?, '', 'customer', 'connected', 'Stripe Billing', 1, ?, ?)`
+            ).run(parts[0] || "Customer", parts.slice(1).join(" "), email, cust.phone || "", now, now);
+            imported++;
+          }
+        }
+        syncMessage = `Verified Stripe API and synced ${imported} new customer contact(s)`;
+      } else if (slug === "github") {
+        const token = cfg.api_key || "";
+        if (!token) {
+          res.status(400).json({ error: "GitHub Personal Access Token is required to verify." });
+          return;
+        }
+        const ghRes = await fetch("https://api.github.com/user", {
+          headers: { Authorization: `Bearer ${token}`, "User-Agent": "PulseCRM" },
+          signal: AbortSignal.timeout(8e3)
+        });
+        const ghBody = await ghRes.json();
+        if (!ghRes.ok) {
+          res.status(502).json({
+            error: `GitHub API error (${ghRes.status}): ${ghBody.message || "Invalid token"}`
+          });
+          return;
+        }
+        syncMessage = `Verified GitHub connection as @${ghBody.login}`;
+      } else if (cfg.webhook_url && isSafeExternalUrl(cfg.webhook_url)) {
+        const pingBody = JSON.stringify({
+          event: "integration.sync",
+          integration: slug,
+          timestamp: now
+        });
+        const hookRes = await fetch(cfg.webhook_url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: pingBody,
+          signal: AbortSignal.timeout(8e3)
+        });
+        if (!hookRes.ok) {
+          res.status(502).json({
+            error: `${existing.name} webhook endpoint returned HTTP ${hookRes.status}`
+          });
+          return;
+        }
+        syncMessage = `${existing.name} webhook endpoint verified (HTTP ${hookRes.status})`;
+      } else {
+        syncMessage = `${existing.name} configuration verified and ready`;
+      }
+    } catch (err) {
+      res.status(502).json({
+        error: `${existing.name} live sync failed: ${err instanceof Error ? err.message : "Network error"}`
+      });
+      return;
+    }
     db.prepare(
       `UPDATE integrations SET sync_count = sync_count + 1, last_synced_at = ?, updated_at = ? WHERE slug = ?`
     ).run(now, now, slug);
     db.prepare(
       `INSERT INTO activities (type, subject, body, owner_id, created_at)
        VALUES ('workflow', ?, ?, ?, ?)`
-    ).run(
-      `${existing.name} Sync Completed`,
-      `Verified credentials and synchronized latest records for ${existing.name}.`,
-      req.auth?.user?.id ?? 1,
-      now
-    );
+    ).run(`${existing.name} Sync Completed`, syncMessage, req.auth?.user?.id ?? 1, now);
     logAudit(db, {
       actorId: req.auth?.user?.id ?? 1,
       actorName: req.auth?.user?.name ?? "Admin",
       action: "integration.synced",
       resourceType: "integration",
       resourceId: slug,
-      details: `Manual sync succeeded for ${existing.name}`,
+      details: syncMessage,
       ipAddress: req.ip || ""
     });
     const updated = db.prepare("SELECT * FROM integrations WHERE slug = ?").get(slug);
     res.json({
       integration: hydrateIntegration(updated),
-      message: `${existing.name} synced successfully`
+      message: syncMessage
+    });
+  });
+  router.get("/webhooks/meta", (req, res) => {
+    const mode = String(req.query["hub.mode"] ?? "");
+    const token = String(req.query["hub.verify_token"] ?? "");
+    const challenge = String(req.query["hub.challenge"] ?? "");
+    const metaRow = db.prepare("SELECT config_json FROM integrations WHERE slug = ?").get("meta_lead_ads");
+    const metaCfg = parseStoredConfig(metaRow?.config_json ?? "{}");
+    const expectedToken = metaCfg.verify_token || getWorkspaceSetting(db, "meta_verify_token", "");
+    if (mode === "subscribe" && expectedToken && token === expectedToken && challenge) {
+      res.status(200).type("text/plain").send(challenge);
+      return;
+    }
+    res.status(403).json({ error: "Meta webhook verification failed (invalid verify_token)" });
+  });
+  router.post("/webhooks/meta", authLimiter, async (req, res) => {
+    const metaRow = db.prepare("SELECT config_json FROM integrations WHERE slug = ?").get("meta_lead_ads");
+    const metaCfg = parseStoredConfig(metaRow?.config_json ?? "{}");
+    const appSecret = metaCfg.app_secret || "";
+    const hubSig = typeof req.headers["x-hub-signature-256"] === "string" ? req.headers["x-hub-signature-256"].trim() : "";
+    if (appSecret && hubSig) {
+      const expectedSig = `sha256=${crypto2.createHmac("sha256", appSecret).update(JSON.stringify(req.body ?? {})).digest("hex")}`;
+      const a = Buffer.from(expectedSig);
+      const b = Buffer.from(hubSig);
+      if (a.length !== b.length || !crypto2.timingSafeEqual(a, b)) {
+        res.status(401).json({ error: "Invalid X-Hub-Signature-256 signature" });
+        return;
+      }
+    }
+    const body = req.body ?? {};
+    const capturedIds = [];
+    let createdCount = 0;
+    if (Array.isArray(body.entry)) {
+      const token = metaCfg.access_token || "";
+      for (const entry of body.entry) {
+        for (const change of entry.changes ?? []) {
+          const val = change.value ?? {};
+          const leadgenId = String(val.leadgen_id ?? "").trim();
+          if (leadgenId && token) {
+            try {
+              const graphUrl = `https://graph.facebook.com/v21.0/${encodeURIComponent(leadgenId)}?fields=id,created_time,field_data,ad_name,campaign_name,form_id&access_token=${encodeURIComponent(token)}`;
+              const gRes = await fetch(graphUrl, { signal: AbortSignal.timeout(8e3) });
+              if (gRes.ok) {
+                const gData = await gRes.json();
+                const fields = extractMetaFieldData(gData.field_data);
+                const saved = upsertMetaLeadRecord({
+                  email: fields.email || fields.work_email,
+                  firstName: fields.first_name,
+                  lastName: fields.last_name,
+                  fullName: fields.full_name,
+                  phone: fields.phone_number || fields.phone,
+                  businessName: fields.company_name || fields.business_name,
+                  booksBehind: fields.books_behind || fields.are_your_books_currently_behind,
+                  campaignName: gData.campaign_name,
+                  adName: gData.ad_name,
+                  leadgenId: gData.id || leadgenId
+                });
+                if (saved) {
+                  capturedIds.push(saved.contactId);
+                  if (saved.created) createdCount++;
+                }
+              }
+            } catch {
+            }
+          } else if (val.email) {
+            const saved = upsertMetaLeadRecord({
+              email: String(val.email),
+              firstName: val.first_name ? String(val.first_name) : void 0,
+              lastName: val.last_name ? String(val.last_name) : void 0,
+              fullName: val.full_name ? String(val.full_name) : void 0,
+              phone: val.phone_number ? String(val.phone_number) : val.phone ? String(val.phone) : void 0,
+              businessName: val.company_name ? String(val.company_name) : void 0,
+              booksBehind: val.books_behind ? String(val.books_behind) : void 0,
+              campaignName: val.campaign_name ? String(val.campaign_name) : void 0,
+              adName: val.ad_name ? String(val.ad_name) : void 0,
+              leadgenId: leadgenId || void 0
+            });
+            if (saved) {
+              capturedIds.push(saved.contactId);
+              if (saved.created) createdCount++;
+            }
+          }
+        }
+      }
+    } else {
+      const fields = extractMetaFieldData(
+        body.field_data
+      );
+      const saved = upsertMetaLeadRecord({
+        email: fields.email || fields.work_email || (body.email ? String(body.email) : ""),
+        firstName: fields.first_name || (body.first_name ? String(body.first_name) : ""),
+        lastName: fields.last_name || (body.last_name ? String(body.last_name) : ""),
+        fullName: fields.full_name || (body.full_name ? String(body.full_name) : ""),
+        phone: fields.phone_number || fields.phone || (body.phone_number ? String(body.phone_number) : body.phone ? String(body.phone) : ""),
+        businessName: fields.company_name || fields.business_name || (body.business_name ? String(body.business_name) : body.company ? String(body.company) : ""),
+        booksBehind: fields.books_behind || (body.books_behind ? String(body.books_behind) : ""),
+        campaignName: body.campaign_name ? String(body.campaign_name) : void 0,
+        adName: body.ad_name ? String(body.ad_name) : void 0,
+        fbclid: body.fbclid ? String(body.fbclid) : void 0,
+        leadgenId: body.leadgen_id ? String(body.leadgen_id) : void 0
+      });
+      if (!saved) {
+        res.status(400).json({ error: "A valid email is required in Meta lead payload" });
+        return;
+      }
+      capturedIds.push(saved.contactId);
+      if (saved.created) createdCount++;
+    }
+    if (capturedIds.length > 0) {
+      const now = (/* @__PURE__ */ new Date()).toISOString();
+      db.prepare(
+        `UPDATE integrations SET sync_count = sync_count + ?, last_synced_at = ?, updated_at = ? WHERE slug = 'meta_lead_ads'`
+      ).run(capturedIds.length, now, now);
+      logAudit(db, {
+        actorName: "Meta Lead Ads",
+        action: "webhook.meta_lead",
+        resourceType: "contact",
+        resourceId: capturedIds.join(","),
+        details: `Captured ${capturedIds.length} lead(s) via Meta Lead Ads webhook`,
+        ipAddress: req.ip || ""
+      });
+    }
+    res.status(createdCount > 0 ? 201 : 200).json({
+      received: true,
+      captured: capturedIds.length,
+      created: createdCount,
+      contactIds: capturedIds
     });
   });
   router.post("/integrations/:slug/disconnect", (req, res) => {
@@ -1259,7 +1824,7 @@ function createSecurityAndIntegrationsRouter(db) {
     db.prepare("UPDATE webhooks SET is_active = ? WHERE id = ?").run(nextActive, id);
     res.json({ id, is_active: nextActive });
   });
-  router.post("/webhooks/:id/test", (req, res) => {
+  router.post("/webhooks/:id/test", async (req, res) => {
     const id = Number(req.params.id);
     const hook = db.prepare("SELECT * FROM webhooks WHERE id = ?").get(id);
     if (!hook) {
@@ -1274,21 +1839,46 @@ function createSecurityAndIntegrationsRouter(db) {
       data: { message: "Signed HMAC-SHA256 connectivity check" }
     });
     const signature = signWebhookPayload(hook.signing_secret, payload);
+    let statusCode = 200;
+    let success = 1;
+    let responseNote = "Test event signed & verified";
+    const isPlaceholderHost = hook.target_url.includes("example.com") || hook.target_url.includes("pulsecrm-demo");
+    if (!isPlaceholderHost && isSafeExternalUrl(hook.target_url)) {
+      try {
+        const resp = await fetch(hook.target_url, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-PulseCRM-Event": "webhook.test",
+            "X-PulseCRM-Signature": signature
+          },
+          body: payload,
+          signal: AbortSignal.timeout(6e3)
+        });
+        statusCode = resp.status;
+        success = resp.ok ? 1 : 0;
+        responseNote = resp.ok ? `Delivered live (HTTP ${resp.status})` : `Endpoint returned HTTP ${resp.status}`;
+      } catch (err) {
+        statusCode = 0;
+        success = 0;
+        responseNote = `Delivery error: ${err instanceof Error ? err.message : "Network error"}`;
+      }
+    }
     const delRes = db.prepare(
       `INSERT INTO webhook_deliveries
           (webhook_id, event_name, payload_summary, signature, status_code, success, response_note, delivered_at)
-         VALUES (?, 'webhook.test', 'Test ping with X-PulseCRM-Signature header', ?, 200, 1, 'Test event signed & verified', ?)`
-    ).run(id, signature.slice(0, 26) + "\u2026", now);
+         VALUES (?, 'webhook.test', 'Test ping with X-PulseCRM-Signature header', ?, ?, ?, ?, ?)`
+    ).run(id, signature.slice(0, 26) + "\u2026", statusCode, success, responseNote, now);
     db.prepare(
-      `UPDATE webhooks SET delivery_count = delivery_count + 1, last_status = 200, last_triggered_at = ? WHERE id = ?`
-    ).run(now, id);
+      `UPDATE webhooks SET delivery_count = delivery_count + 1, last_status = ?, last_triggered_at = ? WHERE id = ?`
+    ).run(statusCode, now, id);
     logAudit(db, {
       actorId: req.auth?.user?.id ?? 1,
       actorName: req.auth?.user?.name ?? "Admin",
       action: "webhook.tested",
       resourceType: "webhook",
       resourceId: id,
-      details: `Sent HMAC-SHA256 test event to ${hook.name}`,
+      details: `Sent HMAC-SHA256 test event to ${hook.name} (${responseNote})`,
       ipAddress: req.ip || ""
     });
     const delivery = db.prepare("SELECT * FROM webhook_deliveries WHERE id = ?").get(Number(delRes.lastInsertRowid));
@@ -3763,7 +4353,7 @@ var HUBSPOT_INTEGRATIONS = [
     0
   ]
 ];
-function ensureSecurityAndIntegrationsSeeded(db) {
+function ensureWorkspaceSettings(db) {
   const hasToken = db.prepare(`SELECT value FROM workspace_settings WHERE key = 'inbound_webhook_token'`).get();
   if (!hasToken) {
     setWorkspaceSetting(
@@ -3772,10 +4362,91 @@ function ensureSecurityAndIntegrationsSeeded(db) {
       `inb_${crypto4.randomBytes(16).toString("hex")}`
     );
   }
+  const hasMetaVerify = db.prepare(`SELECT value FROM workspace_settings WHERE key = 'meta_verify_token'`).get();
+  if (!hasMetaVerify) {
+    setWorkspaceSetting(
+      db,
+      "meta_verify_token",
+      `meta_verify_${crypto4.randomBytes(12).toString("hex")}`
+    );
+  }
   const hasEnforce = db.prepare(`SELECT value FROM workspace_settings WHERE key = 'enforce_auth'`).get();
   if (!hasEnforce) {
     setWorkspaceSetting(db, "enforce_auth", "0");
   }
+}
+function initializeCleanWorkspace(db, force = false) {
+  if (force) {
+    db.exec("PRAGMA foreign_keys = OFF;");
+    db.exec(`
+      DELETE FROM quotes;
+      DELETE FROM products;
+      DELETE FROM sequence_enrollments;
+      DELETE FROM sequences;
+      DELETE FROM lead_forms;
+      DELETE FROM emails;
+      DELETE FROM meetings;
+      DELETE FROM webhook_deliveries;
+      DELETE FROM webhooks;
+      DELETE FROM integrations;
+      DELETE FROM audit_logs;
+      DELETE FROM api_keys;
+      DELETE FROM sessions;
+      DELETE FROM workflow_runs;
+      DELETE FROM workflows;
+      DELETE FROM campaigns;
+      DELETE FROM activities;
+      DELETE FROM tasks;
+      DELETE FROM tickets;
+      DELETE FROM deals;
+      DELETE FROM contact_attributions;
+      DELETE FROM contacts;
+      DELETE FROM companies;
+      DELETE FROM pipeline_stages;
+      DELETE FROM owners;
+      DELETE FROM sqlite_sequence;
+    `);
+    db.exec("PRAGMA foreign_keys = ON;");
+  }
+  ensureWorkspaceSettings(db);
+  const existingOwners = db.prepare("SELECT COUNT(*) as c FROM owners").get().c;
+  if (existingOwners === 0) {
+    const defaultHash = hashPassword("demo1234");
+    db.prepare(
+      "INSERT INTO owners (name, email, role, avatar_color, password_hash, rbac_role) VALUES (?, ?, ?, ?, ?, ?)"
+    ).run("Rubbas Yar Khan", "rubbas@pulsecrm.io", "Workspace Admin", "#ff5c35", defaultHash, "admin");
+  }
+  const existingStages = db.prepare("SELECT COUNT(*) as c FROM pipeline_stages").get().c;
+  if (existingStages === 0) {
+    const insertStage = db.prepare(
+      "INSERT INTO pipeline_stages (key, label, probability, sort_order, color) VALUES (?, ?, ?, ?, ?)"
+    );
+    const stages = [
+      ["appointment_scheduled", "Appointment Scheduled", 20, 1, "#516f90"],
+      ["qualified_to_buy", "Qualified to Buy", 40, 2, "#0091ae"],
+      ["presentation_scheduled", "Presentation Scheduled", 60, 3, "#007a8c"],
+      ["decision_maker_bought_in", "Decision Maker Bought-In", 80, 4, "#d97706"],
+      ["contract_sent", "Contract Sent", 90, 5, "#ff5c35"],
+      ["closed_won", "Closed Won", 100, 6, "#00a47c"],
+      ["closed_lost", "Closed Lost", 0, 7, "#c9372c"]
+    ];
+    for (const s of stages) insertStage.run(...s);
+  }
+  const existingIntegrations = db.prepare("SELECT COUNT(*) as c FROM integrations").get().c;
+  if (existingIntegrations < HUBSPOT_INTEGRATIONS.length) {
+    const now = (/* @__PURE__ */ new Date()).toISOString();
+    const insertInt = db.prepare(`
+      INSERT OR IGNORE INTO integrations
+        (slug, name, category, description, auth_type, status, config_json, sync_count, last_synced_at, connected_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, 'disconnected', '{}', 0, NULL, NULL, ?)
+    `);
+    for (const [slug, name, category, description, authType] of HUBSPOT_INTEGRATIONS) {
+      insertInt.run(slug, name, category, description, authType, now);
+    }
+  }
+}
+function ensureSecurityAndIntegrationsSeeded(db) {
+  ensureWorkspaceSettings(db);
   const ownersWithoutPwd = db.prepare(`SELECT id, email FROM owners WHERE password_hash = '' OR password_hash IS NULL`).all();
   if (ownersWithoutPwd.length > 0) {
     const defaultHash = hashPassword("demo1234");
@@ -5252,9 +5923,12 @@ function createApiRouter(db) {
     const companies = db.prepare("SELECT COUNT(*) as c FROM companies").get().c;
     const deals = db.prepare("SELECT COUNT(*) as c FROM deals").get().c;
     const tickets = db.prepare("SELECT COUNT(*) as c FROM tickets").get().c;
+    const isVercelEphemeral = Boolean(process.env.VERCEL && !process.env.CRM_DB_PATH);
     res.json({
       status: "ok",
       database: "sqlite",
+      storage: isVercelEphemeral ? "SQLite (node:sqlite) \u2014 Ephemeral Vercel /tmp" : process.env.CRM_DB_PATH || "SQLite (node:sqlite) \u2014 Local data/crm.sqlite",
+      ephemeral: isVercelEphemeral,
       counts: { contacts, companies, deals, tickets }
     });
   });
@@ -6764,6 +7438,17 @@ function createApiRouter(db) {
     }
     res.json({ deleted: true, id });
   });
+  router.post("/admin/clear-all", (req, res) => {
+    initializeCleanWorkspace(db, true);
+    logAudit(db, {
+      actorName: "Admin",
+      action: "admin.clear_all",
+      resourceType: "workspace",
+      details: "Cleared all CRM records and reset integrations to disconnected clean state",
+      ipAddress: req.ip || ""
+    });
+    res.json({ cleared: true, message: "All dummy data cleared. Workspace is now clean." });
+  });
   router.post("/admin/reset-demo", (req, res) => {
     seedDatabase(db, true);
     logAudit(db, {
@@ -7372,9 +8057,14 @@ function createWebsiteIntakeRouter(db) {
 }
 
 // server/index.ts
-function createApp(dbPath) {
+function createApp(dbPath, options) {
   const db = createDatabase(dbPath);
-  seedDatabase(db, false);
+  const shouldSeedDemo = options?.seedDemo !== void 0 ? options.seedDemo : process.env.CRM_SEED_DEMO === "true";
+  if (shouldSeedDemo) {
+    seedDatabase(db, false);
+  } else {
+    initializeCleanWorkspace(db, false);
+  }
   const app = express7();
   app.set("etag", false);
   app.use(securityHeadersMiddleware);

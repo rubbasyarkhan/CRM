@@ -268,8 +268,7 @@ const HUBSPOT_INTEGRATIONS = [
   ],
 ] as const
 
-export function ensureSecurityAndIntegrationsSeeded(db: DatabaseSync): void {
-  // Ensure default workspace settings exist
+export function ensureWorkspaceSettings(db: DatabaseSync): void {
   const hasToken = db
     .prepare(`SELECT value FROM workspace_settings WHERE key = 'inbound_webhook_token'`)
     .get() as { value: string } | undefined
@@ -280,12 +279,115 @@ export function ensureSecurityAndIntegrationsSeeded(db: DatabaseSync): void {
       `inb_${crypto.randomBytes(16).toString('hex')}`
     )
   }
+  const hasMetaVerify = db
+    .prepare(`SELECT value FROM workspace_settings WHERE key = 'meta_verify_token'`)
+    .get() as { value: string } | undefined
+  if (!hasMetaVerify) {
+    setWorkspaceSetting(
+      db,
+      'meta_verify_token',
+      `meta_verify_${crypto.randomBytes(12).toString('hex')}`
+    )
+  }
   const hasEnforce = db
     .prepare(`SELECT value FROM workspace_settings WHERE key = 'enforce_auth'`)
     .get() as { value: string } | undefined
   if (!hasEnforce) {
     setWorkspaceSetting(db, 'enforce_auth', '0')
   }
+}
+
+/**
+ * Initializes a 100% clean production workspace with ZERO dummy data:
+ * - 1 Admin owner account
+ * - 7 standard deal pipeline stages
+ * - 24 native integration connectors (ALL disconnected, sync_count = 0)
+ * - Workspace webhook & Meta verify tokens
+ */
+export function initializeCleanWorkspace(db: DatabaseSync, force = false): void {
+  if (force) {
+    db.exec('PRAGMA foreign_keys = OFF;')
+    db.exec(`
+      DELETE FROM quotes;
+      DELETE FROM products;
+      DELETE FROM sequence_enrollments;
+      DELETE FROM sequences;
+      DELETE FROM lead_forms;
+      DELETE FROM emails;
+      DELETE FROM meetings;
+      DELETE FROM webhook_deliveries;
+      DELETE FROM webhooks;
+      DELETE FROM integrations;
+      DELETE FROM audit_logs;
+      DELETE FROM api_keys;
+      DELETE FROM sessions;
+      DELETE FROM workflow_runs;
+      DELETE FROM workflows;
+      DELETE FROM campaigns;
+      DELETE FROM activities;
+      DELETE FROM tasks;
+      DELETE FROM tickets;
+      DELETE FROM deals;
+      DELETE FROM contact_attributions;
+      DELETE FROM contacts;
+      DELETE FROM companies;
+      DELETE FROM pipeline_stages;
+      DELETE FROM owners;
+      DELETE FROM sqlite_sequence;
+    `)
+    db.exec('PRAGMA foreign_keys = ON;')
+  }
+
+  ensureWorkspaceSettings(db)
+
+  const existingOwners = (
+    db.prepare('SELECT COUNT(*) as c FROM owners').get() as { c: number }
+  ).c
+  if (existingOwners === 0) {
+    const defaultHash = hashPassword('demo1234')
+    db.prepare(
+      'INSERT INTO owners (name, email, role, avatar_color, password_hash, rbac_role) VALUES (?, ?, ?, ?, ?, ?)'
+    ).run('Rubbas Yar Khan', 'rubbas@pulsecrm.io', 'Workspace Admin', '#ff5c35', defaultHash, 'admin')
+  }
+
+  const existingStages = (
+    db.prepare('SELECT COUNT(*) as c FROM pipeline_stages').get() as { c: number }
+  ).c
+  if (existingStages === 0) {
+    const insertStage = db.prepare(
+      'INSERT INTO pipeline_stages (key, label, probability, sort_order, color) VALUES (?, ?, ?, ?, ?)'
+    )
+    const stages = [
+      ['appointment_scheduled', 'Appointment Scheduled', 20, 1, '#516f90'],
+      ['qualified_to_buy', 'Qualified to Buy', 40, 2, '#0091ae'],
+      ['presentation_scheduled', 'Presentation Scheduled', 60, 3, '#007a8c'],
+      ['decision_maker_bought_in', 'Decision Maker Bought-In', 80, 4, '#d97706'],
+      ['contract_sent', 'Contract Sent', 90, 5, '#ff5c35'],
+      ['closed_won', 'Closed Won', 100, 6, '#00a47c'],
+      ['closed_lost', 'Closed Lost', 0, 7, '#c9372c'],
+    ]
+    for (const s of stages) insertStage.run(...s)
+  }
+
+  // Register all 24 native integrations strictly as disconnected (no fake connected apps)
+  const existingIntegrations = (
+    db.prepare('SELECT COUNT(*) as c FROM integrations').get() as { c: number }
+  ).c
+  if (existingIntegrations < HUBSPOT_INTEGRATIONS.length) {
+    const now = new Date().toISOString()
+    const insertInt = db.prepare(`
+      INSERT OR IGNORE INTO integrations
+        (slug, name, category, description, auth_type, status, config_json, sync_count, last_synced_at, connected_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, 'disconnected', '{}', 0, NULL, NULL, ?)
+    `)
+    for (const [slug, name, category, description, authType] of HUBSPOT_INTEGRATIONS) {
+      insertInt.run(slug, name, category, description, authType, now)
+    }
+  }
+}
+
+export function ensureSecurityAndIntegrationsSeeded(db: DatabaseSync): void {
+  ensureWorkspaceSettings(db)
 
   // Ensure existing owners have a password hash & rbac_role
   const ownersWithoutPwd = db

@@ -114,25 +114,69 @@ export function dispatchOutboundWebhooks(
     })
     const signature = signWebhookPayload(hook.signing_secret, body)
 
-    // Record delivery synchronously (and optionally dispatch asynchronously if real non-demo external URL)
-    db.prepare(
-      `INSERT INTO webhook_deliveries
-        (webhook_id, event_name, payload_summary, signature, status_code, success, response_note, delivered_at)
-       VALUES (?, ?, ?, ?, 200, 1, ?, ?)`
-    ).run(
-      hook.id,
-      eventName,
-      summary,
-      signature.slice(0, 26) + '…',
-      'Signed HMAC-SHA256 event queued & delivered',
-      now
-    )
+    // Record delivery synchronously, then dispatch real HTTP POST for non-placeholder URLs
+    const delRes = db
+      .prepare(
+        `INSERT INTO webhook_deliveries
+          (webhook_id, event_name, payload_summary, signature, status_code, success, response_note, delivered_at)
+         VALUES (?, ?, ?, ?, 200, 1, ?, ?)`
+      )
+      .run(
+        hook.id,
+        eventName,
+        summary,
+        signature.slice(0, 26) + '…',
+        'Signed HMAC-SHA256 event queued',
+        now
+      )
+    const deliveryId = Number(delRes.lastInsertRowid)
 
     db.prepare(
       `UPDATE webhooks
        SET delivery_count = delivery_count + 1, last_status = 200, last_triggered_at = ?
        WHERE id = ?`
     ).run(now, hook.id)
+
+    const isPlaceholderHost =
+      hook.target_url.includes('example.com') || hook.target_url.includes('pulsecrm-demo')
+    if (!isPlaceholderHost && isSafeExternalUrl(hook.target_url)) {
+      void fetch(hook.target_url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-PulseCRM-Event': eventName,
+          'X-PulseCRM-Signature': signature,
+        },
+        body,
+        signal: AbortSignal.timeout(5000),
+      })
+        .then((resp) => {
+          try {
+            db.prepare(
+              `UPDATE webhook_deliveries SET status_code = ?, success = ?, response_note = ? WHERE id = ?`
+            ).run(
+              resp.status,
+              resp.ok ? 1 : 0,
+              resp.ok ? `Delivered (HTTP ${resp.status})` : `Remote returned HTTP ${resp.status}`,
+              deliveryId
+            )
+            db.prepare(`UPDATE webhooks SET last_status = ? WHERE id = ?`).run(resp.status, hook.id)
+          } catch {
+            // DB may have closed in ephemeral test
+          }
+        })
+        .catch((err: unknown) => {
+          try {
+            const msg = err instanceof Error ? err.message : 'Network error'
+            db.prepare(
+              `UPDATE webhook_deliveries SET status_code = 0, success = 0, response_note = ? WHERE id = ?`
+            ).run(`Delivery failed: ${msg.slice(0, 140)}`, deliveryId)
+            db.prepare(`UPDATE webhooks SET last_status = 0 WHERE id = ?`).run(hook.id)
+          } catch {
+            // DB may have closed in ephemeral test
+          }
+        })
+    }
   }
 
   return matchedCount
@@ -158,6 +202,7 @@ export function createSecurityAndIntegrationsRouter(db: DatabaseSync): express.R
       process.env.CRM_ENFORCE_AUTH === 'true' ||
       getWorkspaceSetting(db, 'enforce_auth', '0') === '1'
     const inboundWebhookToken = getWorkspaceSetting(db, 'inbound_webhook_token', '')
+    const metaVerifyToken = getWorkspaceSetting(db, 'meta_verify_token', '')
 
     const payload: AuthState = {
       authenticated: Boolean(req.auth?.user),
@@ -166,6 +211,7 @@ export function createSecurityAndIntegrationsRouter(db: DatabaseSync): express.R
       activeSessions,
       activeApiKeys,
       inboundWebhookToken,
+      metaVerifyToken,
     }
     res.json(payload)
   })
@@ -476,6 +522,198 @@ export function createSecurityAndIntegrationsRouter(db: DatabaseSync): express.R
     res.json(rows.map(hydrateIntegration))
   })
 
+  function parseStoredConfig(configJson: string): Record<string, string> {
+    try {
+      const parsed = JSON.parse(configJson || '{}') as Record<string, unknown>
+      const clean: Record<string, string> = {}
+      for (const [k, v] of Object.entries(parsed)) {
+        clean[k] = String(v ?? '')
+      }
+      return clean
+    } catch {
+      return {}
+    }
+  }
+
+  function upsertMetaLeadRecord(lead: {
+    email?: string
+    firstName?: string
+    lastName?: string
+    fullName?: string
+    phone?: string
+    businessName?: string
+    booksBehind?: string
+    clientType?: string
+    currentSoftware?: string
+    primaryService?: string
+    helpMessage?: string
+    campaignName?: string
+    adName?: string
+    fbclid?: string
+    leadgenId?: string
+    formName?: string
+  }): { contactId: number; created: boolean } | null {
+    const email = String(lead.email ?? '').trim().toLowerCase()
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) return null
+
+    const now = new Date().toISOString()
+    let firstName = String(lead.firstName ?? '').trim()
+    let lastName = String(lead.lastName ?? '').trim()
+    if (!firstName && lead.fullName) {
+      const parts = String(lead.fullName).trim().split(/\s+/)
+      firstName = parts[0] ?? ''
+      lastName = parts.slice(1).join(' ')
+    }
+    if (!firstName) {
+      firstName = email.split('@')[0] || 'Meta'
+    }
+
+    const phone = String(lead.phone ?? '').trim()
+    const businessName = String(lead.businessName ?? '').trim()
+    const booksBehind =
+      lead.booksBehind && /^yes$/i.test(lead.booksBehind.trim())
+        ? 'Yes'
+        : lead.booksBehind && /^no$/i.test(lead.booksBehind.trim())
+          ? 'No'
+          : null
+
+    let companyId: number | null = null
+    if (businessName) {
+      const existingCo = db
+        .prepare('SELECT id FROM companies WHERE LOWER(name) = LOWER(?)')
+        .get(businessName) as { id: number } | undefined
+      if (existingCo) {
+        companyId = existingCo.id
+      } else {
+        const domain = email.split('@')[1] || ''
+        const coRes = db
+          .prepare(
+            `INSERT INTO companies (name, domain, industry, lifecycle_stage, owner_id, created_at, updated_at)
+             VALUES (?, ?, 'Accounting & Finance', 'lead', 1, ?, ?)`
+          )
+          .run(businessName, domain, now, now)
+        companyId = Number(coRes.lastInsertRowid)
+      }
+    }
+
+    const existingContact = db
+      .prepare('SELECT id FROM contacts WHERE LOWER(email) = ?')
+      .get(email) as { id: number } | undefined
+
+    let contactId = 0
+    let created = false
+    if (existingContact) {
+      contactId = existingContact.id
+      db.prepare(
+        `UPDATE contacts
+         SET phone = COALESCE(NULLIF(?, ''), phone),
+             company_id = COALESCE(?, company_id),
+             books_behind = COALESCE(?, books_behind),
+             client_type = COALESCE(?, client_type),
+             current_software = COALESCE(?, current_software),
+             primary_service = COALESCE(?, primary_service),
+             help_message = COALESCE(?, help_message),
+             consent = 1,
+             consent_at = COALESCE(consent_at, ?),
+             updated_at = ?
+         WHERE id = ?`
+      ).run(
+        phone,
+        companyId,
+        booksBehind,
+        lead.clientType || null,
+        lead.currentSoftware || null,
+        lead.primaryService || null,
+        lead.helpMessage || null,
+        now,
+        now,
+        contactId
+      )
+    } else {
+      const ctRes = db
+        .prepare(
+          `INSERT INTO contacts
+            (first_name, last_name, email, phone, job_title, lifecycle_stage, lead_status, source,
+             company_id, owner_id, client_type, books_behind, current_software, primary_service,
+             help_message, consent, consent_at, created_at, updated_at)
+           VALUES (?, ?, ?, ?, '', 'lead', 'new', 'Meta Lead Ads', ?, 1, ?, ?, ?, ?, ?, 1, ?, ?, ?)`
+        )
+        .run(
+          firstName,
+          lastName,
+          email,
+          phone,
+          companyId,
+          lead.clientType || null,
+          booksBehind,
+          lead.currentSoftware || null,
+          lead.primaryService || null,
+          lead.helpMessage || null,
+          now,
+          now,
+          now
+        )
+      contactId = Number(ctRes.lastInsertRowid)
+      created = true
+    }
+
+    // Preserve first-touch attribution in separate contact_attributions table
+    const existingAttr = db
+      .prepare('SELECT id FROM contact_attributions WHERE contact_id = ?')
+      .get(contactId) as { id: number } | undefined
+    if (!existingAttr) {
+      db.prepare(
+        `INSERT INTO contact_attributions
+          (contact_id, form_source, lead_type, traffic_source, utm_source, utm_medium, utm_campaign,
+           utm_content, utm_term, gclid, fbclid, landing_url, referrer, first_touched_at, created_at, updated_at)
+         VALUES (?, 'landing_page', 'paid', 'meta', 'meta', 'paid_social', ?, ?, NULL, NULL, ?, ?, 'https://www.facebook.com/', ?, ?, ?)`
+      ).run(
+        contactId,
+        lead.campaignName?.trim() || lead.formName?.trim() || 'meta_lead_ads',
+        lead.adName?.trim() || null,
+        lead.fbclid?.trim() || lead.leadgenId?.trim() || null,
+        'https://outsourceaccountants.com/bookkeeping-offer/',
+        now,
+        now,
+        now
+      )
+    }
+
+    db.prepare(
+      `INSERT INTO activities (type, subject, body, contact_id, company_id, owner_id, created_at)
+       VALUES ('note', 'Meta Lead Ad Captured', ?, ?, ?, 1, ?)`
+    ).run(
+      `Captured via Meta Lead Ads${lead.campaignName ? ` (${lead.campaignName})` : ''}: ${firstName} ${lastName} (${email}).`,
+      contactId,
+      companyId,
+      now
+    )
+
+    if (created) {
+      dispatchOutboundWebhooks(
+        db,
+        'contact.created',
+        { id: contactId, email, lead_type: 'paid', traffic_source: 'meta', form_source: 'landing_page' },
+        `Meta Lead Ad captured: ${firstName} ${lastName} (${email})`
+      )
+    }
+
+    return { contactId, created }
+  }
+
+  function extractMetaFieldData(
+    fieldData: Array<{ name?: string; values?: string[] }> | undefined
+  ): Record<string, string> {
+    const map: Record<string, string> = {}
+    if (!Array.isArray(fieldData)) return map
+    for (const item of fieldData) {
+      const key = String(item.name ?? '').trim().toLowerCase()
+      const val = Array.isArray(item.values) ? String(item.values[0] ?? '').trim() : ''
+      if (key && val) map[key] = val
+    }
+    return map
+  }
+
   router.post('/integrations/:slug/connect', (req: AuthedRequest, res) => {
     const slug = String(req.params.slug)
     const existing = db
@@ -488,13 +726,67 @@ export function createSecurityAndIntegrationsRouter(db: DatabaseSync): express.R
 
     const incomingConfig =
       req.body && typeof req.body.config === 'object' && req.body.config !== null
-        ? (req.body.config as Record<string, string>)
+        ? (req.body.config as Record<string, unknown>)
         : {}
 
+    const prevConfig = parseStoredConfig(existing.config_json)
+    const mergedConfig: Record<string, string> = { ...prevConfig }
+
+    for (const [key, rawVal] of Object.entries(incomingConfig)) {
+      const val = String(rawVal ?? '').trim()
+      // Preserve previously stored secret if UI submits masked bullets unchanged
+      if (val.includes('••••') && prevConfig[key]) {
+        continue
+      }
+      if (val) {
+        mergedConfig[key] = val
+      } else {
+        delete mergedConfig[key]
+      }
+    }
+
+    if (Object.keys(mergedConfig).length === 0) {
+      res.status(400).json({
+        error: `Please provide valid credentials or configuration for ${existing.name} before connecting.`,
+      })
+      return
+    }
+
     // Validate webhook_url if provided
-    if (incomingConfig.webhook_url && !isSafeExternalUrl(incomingConfig.webhook_url)) {
+    if (mergedConfig.webhook_url && !isSafeExternalUrl(mergedConfig.webhook_url)) {
       res.status(400).json({
         error: 'Webhook URL must be a valid public http(s) URL (private/loopback hosts blocked for SSRF safety)',
+      })
+      return
+    }
+
+    // Connector-specific required field validation
+    if (slug === 'meta_lead_ads') {
+      if (!mergedConfig.access_token && !mergedConfig.verify_token && !mergedConfig.page_id) {
+        res.status(400).json({
+          error: 'Meta Lead Ads requires a Page Access Token, Page ID, or Webhook Verify Token.',
+        })
+        return
+      }
+      if (mergedConfig.verify_token) {
+        setWorkspaceSetting(db, 'meta_verify_token', mergedConfig.verify_token)
+      }
+    }
+    if (slug === 'whatsapp' && (!mergedConfig.access_token || !mergedConfig.phone_number_id)) {
+      res.status(400).json({
+        error: 'WhatsApp Business Cloud requires both Access Token and Phone Number ID.',
+      })
+      return
+    }
+    if (slug === 'slack' && !mergedConfig.webhook_url) {
+      res.status(400).json({
+        error: 'Slack requires a valid Incoming Webhook URL (https://hooks.slack.com/...).',
+      })
+      return
+    }
+    if (slug === 'microsoft_teams' && !mergedConfig.webhook_url) {
+      res.status(400).json({
+        error: 'Microsoft Teams requires a valid Incoming Webhook URL.',
       })
       return
     }
@@ -502,9 +794,9 @@ export function createSecurityAndIntegrationsRouter(db: DatabaseSync): express.R
     const now = new Date().toISOString()
     db.prepare(
       `UPDATE integrations
-       SET status = 'connected', config_json = ?, connected_at = ?, last_synced_at = ?, sync_count = sync_count + 1, updated_at = ?
+       SET status = 'connected', config_json = ?, connected_at = COALESCE(connected_at, ?), last_synced_at = ?, updated_at = ?
        WHERE slug = ?`
-    ).run(JSON.stringify(incomingConfig), now, now, now, slug)
+    ).run(JSON.stringify(mergedConfig), now, now, now, slug)
 
     logAudit(db, {
       actorId: req.auth?.user?.id ?? 1,
@@ -522,7 +814,7 @@ export function createSecurityAndIntegrationsRouter(db: DatabaseSync): express.R
     res.json(hydrateIntegration(updated))
   })
 
-  router.post('/integrations/:slug/sync', (req: AuthedRequest, res) => {
+  router.post('/integrations/:slug/sync', async (req: AuthedRequest, res) => {
     const slug = String(req.params.slug)
     const existing = db
       .prepare('SELECT * FROM integrations WHERE slug = ?')
@@ -536,7 +828,250 @@ export function createSecurityAndIntegrationsRouter(db: DatabaseSync): express.R
       return
     }
 
+    const cfg = parseStoredConfig(existing.config_json)
     const now = new Date().toISOString()
+    let syncMessage = `${existing.name} credentials verified`
+
+    try {
+      if (slug === 'meta_lead_ads') {
+        const token = cfg.access_token || ''
+        if (!token) {
+          res.status(400).json({
+            error:
+              'Meta Page Access Token is required to pull leads via Graph API. You can still receive real-time leads via /api/webhooks/meta.',
+          })
+          return
+        }
+        if (cfg.form_id) {
+          const url = `https://graph.facebook.com/v21.0/${encodeURIComponent(cfg.form_id)}/leads?fields=id,created_time,field_data,ad_name,campaign_name,form_id&limit=50&access_token=${encodeURIComponent(token)}`
+          const metaRes = await fetch(url, { signal: AbortSignal.timeout(10_000) })
+          const metaBody = (await metaRes.json()) as {
+            data?: Array<{
+              id?: string
+              ad_name?: string
+              campaign_name?: string
+              field_data?: Array<{ name?: string; values?: string[] }>
+            }>
+            error?: { message?: string }
+          }
+          if (!metaRes.ok) {
+            res.status(502).json({
+              error: `Meta Graph API error (${metaRes.status}): ${metaBody.error?.message || 'Unable to fetch leads for this Form ID'}`,
+            })
+            return
+          }
+          let imported = 0
+          for (const item of metaBody.data ?? []) {
+            const fields = extractMetaFieldData(item.field_data)
+            const saved = upsertMetaLeadRecord({
+              email: fields.email || fields.work_email,
+              firstName: fields.first_name,
+              lastName: fields.last_name,
+              fullName: fields.full_name,
+              phone: fields.phone_number || fields.phone,
+              businessName: fields.company_name || fields.business_name,
+              booksBehind: fields.books_behind || fields.are_your_books_currently_behind,
+              campaignName: item.campaign_name,
+              adName: item.ad_name,
+              leadgenId: item.id,
+            })
+            if (saved) imported++
+          }
+          syncMessage = `Meta Lead Ads synced ${imported} lead(s) from Form ${cfg.form_id}`
+        } else {
+          const target = encodeURIComponent(cfg.page_id || 'me')
+          const url = `https://graph.facebook.com/v21.0/${target}?fields=id,name&access_token=${encodeURIComponent(token)}`
+          const metaRes = await fetch(url, { signal: AbortSignal.timeout(10_000) })
+          const metaBody = (await metaRes.json()) as {
+            id?: string
+            name?: string
+            error?: { message?: string }
+          }
+          if (!metaRes.ok) {
+            res.status(502).json({
+              error: `Meta Graph API error (${metaRes.status}): ${metaBody.error?.message || 'Invalid Page Access Token'}`,
+            })
+            return
+          }
+          syncMessage = `Verified Meta Page "${metaBody.name || metaBody.id}". Add a Lead Form ID to pull historical leads or connect /api/webhooks/meta for real-time leads.`
+        }
+      } else if (slug === 'whatsapp') {
+        const url = `https://graph.facebook.com/v21.0/${encodeURIComponent(cfg.phone_number_id || '')}?fields=display_phone_number,verified_name&access_token=${encodeURIComponent(cfg.access_token || '')}`
+        const waRes = await fetch(url, { signal: AbortSignal.timeout(10_000) })
+        const waBody = (await waRes.json()) as {
+          verified_name?: string
+          display_phone_number?: string
+          error?: { message?: string }
+        }
+        if (!waRes.ok) {
+          res.status(502).json({
+            error: `WhatsApp Cloud API error (${waRes.status}): ${waBody.error?.message || 'Invalid token or Phone Number ID'}`,
+          })
+          return
+        }
+        syncMessage = `Verified WhatsApp Cloud number ${waBody.display_phone_number || cfg.phone_number_id} (${waBody.verified_name || 'Connected'})`
+      } else if (slug === 'slack' || slug === 'microsoft_teams') {
+        const hookUrl = cfg.webhook_url || ''
+        if (!hookUrl || !isSafeExternalUrl(hookUrl)) {
+          res.status(400).json({ error: `${existing.name} requires a valid public Incoming Webhook URL.` })
+          return
+        }
+        const pingPayload =
+          slug === 'slack'
+            ? { text: `PulseCRM connected to ${cfg.channel || 'channel'} — live sync check passed.` }
+            : { text: 'PulseCRM connected to Microsoft Teams — live sync check passed.' }
+        const hookRes = await fetch(hookUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(pingPayload),
+          signal: AbortSignal.timeout(8_000),
+        })
+        if (!hookRes.ok) {
+          res.status(502).json({
+            error: `${existing.name} webhook returned HTTP ${hookRes.status}`,
+          })
+          return
+        }
+        syncMessage = `Sent live test notification to ${existing.name} (HTTP ${hookRes.status})`
+      } else if (slug === 'calendly') {
+        const apiKey = cfg.api_key || ''
+        if (!apiKey) {
+          res.status(400).json({
+            error: 'Add your Calendly Personal Access Token to pull events, or point Calendly webhooks to /api/webhooks/calendly.',
+          })
+          return
+        }
+        const meRes = await fetch('https://api.calendly.com/users/me', {
+          headers: { Authorization: `Bearer ${apiKey}` },
+          signal: AbortSignal.timeout(10_000),
+        })
+        const meData = (await meRes.json()) as {
+          resource?: { uri?: string; name?: string }
+          message?: string
+        }
+        if (!meRes.ok || !meData.resource?.uri) {
+          res.status(502).json({
+            error: `Calendly API error (${meRes.status}): ${meData.message || 'Invalid Personal Access Token'}`,
+          })
+          return
+        }
+        const evRes = await fetch(
+          `https://api.calendly.com/scheduled_events?user=${encodeURIComponent(meData.resource.uri)}&count=20`,
+          {
+            headers: { Authorization: `Bearer ${apiKey}` },
+            signal: AbortSignal.timeout(10_000),
+          }
+        )
+        const evData = (await evRes.json()) as {
+          collection?: Array<{ uri: string; name: string; start_time: string; end_time: string; status: string }>
+        }
+        let syncedCount = 0
+        for (const ev of evData.collection ?? []) {
+          const exists = db
+            .prepare('SELECT id FROM meetings WHERE external_id = ?')
+            .get(ev.uri) as { id: number } | undefined
+          if (!exists) {
+            db.prepare(
+              `INSERT INTO meetings
+                (title, event_type, status, start_time, end_time, timezone, source, external_id, owner_id, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, 'UTC', 'calendly', ?, 1, ?, ?)`
+            ).run(
+              ev.name || 'Calendly Meeting',
+              ev.name || 'Calendly Event',
+              ev.status === 'canceled' ? 'canceled' : 'scheduled',
+              ev.start_time,
+              ev.end_time,
+              ev.uri,
+              now,
+              now
+            )
+            syncedCount++
+          }
+        }
+        syncMessage = `Verified Calendly (${meData.resource.name || 'Account'}) and imported ${syncedCount} new scheduled meeting(s)`
+      } else if (slug === 'stripe') {
+        const apiKey = cfg.api_key || ''
+        if (!apiKey) {
+          res.status(400).json({ error: 'Stripe Secret API Key (sk_...) is required to sync.' })
+          return
+        }
+        const stRes = await fetch('https://api.stripe.com/v1/customers?limit=20', {
+          headers: { Authorization: `Bearer ${apiKey}` },
+          signal: AbortSignal.timeout(10_000),
+        })
+        const stBody = (await stRes.json()) as {
+          data?: Array<{ id: string; email?: string; name?: string; phone?: string }>
+          error?: { message?: string }
+        }
+        if (!stRes.ok) {
+          res.status(502).json({
+            error: `Stripe API error (${stRes.status}): ${stBody.error?.message || 'Invalid API key'}`,
+          })
+          return
+        }
+        let imported = 0
+        for (const cust of stBody.data ?? []) {
+          const email = String(cust.email ?? '').trim().toLowerCase()
+          if (!email) continue
+          const exists = db.prepare('SELECT id FROM contacts WHERE LOWER(email) = ?').get(email)
+          if (!exists) {
+            const parts = String(cust.name || email.split('@')[0]).trim().split(/\s+/)
+            db.prepare(
+              `INSERT INTO contacts
+                (first_name, last_name, email, phone, job_title, lifecycle_stage, lead_status, source, owner_id, created_at, updated_at)
+               VALUES (?, ?, ?, ?, '', 'customer', 'connected', 'Stripe Billing', 1, ?, ?)`
+            ).run(parts[0] || 'Customer', parts.slice(1).join(' '), email, cust.phone || '', now, now)
+            imported++
+          }
+        }
+        syncMessage = `Verified Stripe API and synced ${imported} new customer contact(s)`
+      } else if (slug === 'github') {
+        const token = cfg.api_key || ''
+        if (!token) {
+          res.status(400).json({ error: 'GitHub Personal Access Token is required to verify.' })
+          return
+        }
+        const ghRes = await fetch('https://api.github.com/user', {
+          headers: { Authorization: `Bearer ${token}`, 'User-Agent': 'PulseCRM' },
+          signal: AbortSignal.timeout(8_000),
+        })
+        const ghBody = (await ghRes.json()) as { login?: string; message?: string }
+        if (!ghRes.ok) {
+          res.status(502).json({
+            error: `GitHub API error (${ghRes.status}): ${ghBody.message || 'Invalid token'}`,
+          })
+          return
+        }
+        syncMessage = `Verified GitHub connection as @${ghBody.login}`
+      } else if (cfg.webhook_url && isSafeExternalUrl(cfg.webhook_url)) {
+        const pingBody = JSON.stringify({
+          event: 'integration.sync',
+          integration: slug,
+          timestamp: now,
+        })
+        const hookRes = await fetch(cfg.webhook_url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: pingBody,
+          signal: AbortSignal.timeout(8_000),
+        })
+        if (!hookRes.ok) {
+          res.status(502).json({
+            error: `${existing.name} webhook endpoint returned HTTP ${hookRes.status}`,
+          })
+          return
+        }
+        syncMessage = `${existing.name} webhook endpoint verified (HTTP ${hookRes.status})`
+      } else {
+        syncMessage = `${existing.name} configuration verified and ready`
+      }
+    } catch (err) {
+      res.status(502).json({
+        error: `${existing.name} live sync failed: ${err instanceof Error ? err.message : 'Network error'}`,
+      })
+      return
+    }
+
     db.prepare(
       `UPDATE integrations SET sync_count = sync_count + 1, last_synced_at = ?, updated_at = ? WHERE slug = ?`
     ).run(now, now, slug)
@@ -544,12 +1079,7 @@ export function createSecurityAndIntegrationsRouter(db: DatabaseSync): express.R
     db.prepare(
       `INSERT INTO activities (type, subject, body, owner_id, created_at)
        VALUES ('workflow', ?, ?, ?, ?)`
-    ).run(
-      `${existing.name} Sync Completed`,
-      `Verified credentials and synchronized latest records for ${existing.name}.`,
-      req.auth?.user?.id ?? 1,
-      now
-    )
+    ).run(`${existing.name} Sync Completed`, syncMessage, req.auth?.user?.id ?? 1, now)
 
     logAudit(db, {
       actorId: req.auth?.user?.id ?? 1,
@@ -557,7 +1087,7 @@ export function createSecurityAndIntegrationsRouter(db: DatabaseSync): express.R
       action: 'integration.synced',
       resourceType: 'integration',
       resourceId: slug,
-      details: `Manual sync succeeded for ${existing.name}`,
+      details: syncMessage,
       ipAddress: req.ip || '',
     })
 
@@ -566,7 +1096,173 @@ export function createSecurityAndIntegrationsRouter(db: DatabaseSync): express.R
       .get(slug) as unknown as RawIntegrationRow
     res.json({
       integration: hydrateIntegration(updated),
-      message: `${existing.name} synced successfully`,
+      message: syncMessage,
+    })
+  })
+
+  // ==================== META LEAD ADS WEBHOOK (VERIFICATION + REAL-TIME INGEST) ====================
+  router.get('/webhooks/meta', (req, res) => {
+    const mode = String(req.query['hub.mode'] ?? '')
+    const token = String(req.query['hub.verify_token'] ?? '')
+    const challenge = String(req.query['hub.challenge'] ?? '')
+
+    const metaRow = db
+      .prepare('SELECT config_json FROM integrations WHERE slug = ?')
+      .get('meta_lead_ads') as { config_json: string } | undefined
+    const metaCfg = parseStoredConfig(metaRow?.config_json ?? '{}')
+    const expectedToken =
+      metaCfg.verify_token || getWorkspaceSetting(db, 'meta_verify_token', '')
+
+    if (mode === 'subscribe' && expectedToken && token === expectedToken && challenge) {
+      res.status(200).type('text/plain').send(challenge)
+      return
+    }
+    res.status(403).json({ error: 'Meta webhook verification failed (invalid verify_token)' })
+  })
+
+  router.post('/webhooks/meta', authLimiter, async (req: AuthedRequest, res) => {
+    const metaRow = db
+      .prepare('SELECT config_json FROM integrations WHERE slug = ?')
+      .get('meta_lead_ads') as { config_json: string } | undefined
+    const metaCfg = parseStoredConfig(metaRow?.config_json ?? '{}')
+
+    // Optional X-Hub-Signature-256 verification when app_secret is configured
+    const appSecret = metaCfg.app_secret || ''
+    const hubSig =
+      typeof req.headers['x-hub-signature-256'] === 'string'
+        ? req.headers['x-hub-signature-256'].trim()
+        : ''
+    if (appSecret && hubSig) {
+      const expectedSig = `sha256=${crypto
+        .createHmac('sha256', appSecret)
+        .update(JSON.stringify(req.body ?? {}))
+        .digest('hex')}`
+      const a = Buffer.from(expectedSig)
+      const b = Buffer.from(hubSig)
+      if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+        res.status(401).json({ error: 'Invalid X-Hub-Signature-256 signature' })
+        return
+      }
+    }
+
+    const body = (req.body ?? {}) as Record<string, unknown>
+    const capturedIds: number[] = []
+    let createdCount = 0
+
+    // Case 1: Official Meta Leadgen webhook payload ({ object: 'page', entry: [{ changes: [{ field: 'leadgen', value: { leadgen_id } }] }] })
+    if (Array.isArray(body.entry)) {
+      const token = metaCfg.access_token || ''
+      for (const entry of body.entry as Array<{
+        changes?: Array<{ field?: string; value?: Record<string, unknown> }>
+      }>) {
+        for (const change of entry.changes ?? []) {
+          const val = change.value ?? {}
+          const leadgenId = String(val.leadgen_id ?? '').trim()
+          if (leadgenId && token) {
+            try {
+              const graphUrl = `https://graph.facebook.com/v21.0/${encodeURIComponent(leadgenId)}?fields=id,created_time,field_data,ad_name,campaign_name,form_id&access_token=${encodeURIComponent(token)}`
+              const gRes = await fetch(graphUrl, { signal: AbortSignal.timeout(8_000) })
+              if (gRes.ok) {
+                const gData = (await gRes.json()) as {
+                  id?: string
+                  ad_name?: string
+                  campaign_name?: string
+                  field_data?: Array<{ name?: string; values?: string[] }>
+                }
+                const fields = extractMetaFieldData(gData.field_data)
+                const saved = upsertMetaLeadRecord({
+                  email: fields.email || fields.work_email,
+                  firstName: fields.first_name,
+                  lastName: fields.last_name,
+                  fullName: fields.full_name,
+                  phone: fields.phone_number || fields.phone,
+                  businessName: fields.company_name || fields.business_name,
+                  booksBehind: fields.books_behind || fields.are_your_books_currently_behind,
+                  campaignName: gData.campaign_name,
+                  adName: gData.ad_name,
+                  leadgenId: gData.id || leadgenId,
+                })
+                if (saved) {
+                  capturedIds.push(saved.contactId)
+                  if (saved.created) createdCount++
+                }
+              }
+            } catch {
+              // ignore individual Graph API timeout and continue processing remaining entries
+            }
+          } else if (val.email) {
+            const saved = upsertMetaLeadRecord({
+              email: String(val.email),
+              firstName: val.first_name ? String(val.first_name) : undefined,
+              lastName: val.last_name ? String(val.last_name) : undefined,
+              fullName: val.full_name ? String(val.full_name) : undefined,
+              phone: val.phone_number ? String(val.phone_number) : val.phone ? String(val.phone) : undefined,
+              businessName: val.company_name ? String(val.company_name) : undefined,
+              booksBehind: val.books_behind ? String(val.books_behind) : undefined,
+              campaignName: val.campaign_name ? String(val.campaign_name) : undefined,
+              adName: val.ad_name ? String(val.ad_name) : undefined,
+              leadgenId: leadgenId || undefined,
+            })
+            if (saved) {
+              capturedIds.push(saved.contactId)
+              if (saved.created) createdCount++
+            }
+          }
+        }
+      }
+    } else {
+      // Case 2: Direct Meta Lead payload (field_data array or flat JSON)
+      const fields = extractMetaFieldData(
+        body.field_data as Array<{ name?: string; values?: string[] }> | undefined
+      )
+      const saved = upsertMetaLeadRecord({
+        email: fields.email || fields.work_email || (body.email ? String(body.email) : ''),
+        firstName: fields.first_name || (body.first_name ? String(body.first_name) : ''),
+        lastName: fields.last_name || (body.last_name ? String(body.last_name) : ''),
+        fullName: fields.full_name || (body.full_name ? String(body.full_name) : ''),
+        phone:
+          fields.phone_number ||
+          fields.phone ||
+          (body.phone_number ? String(body.phone_number) : body.phone ? String(body.phone) : ''),
+        businessName:
+          fields.company_name ||
+          fields.business_name ||
+          (body.business_name ? String(body.business_name) : body.company ? String(body.company) : ''),
+        booksBehind:
+          fields.books_behind || (body.books_behind ? String(body.books_behind) : ''),
+        campaignName: body.campaign_name ? String(body.campaign_name) : undefined,
+        adName: body.ad_name ? String(body.ad_name) : undefined,
+        fbclid: body.fbclid ? String(body.fbclid) : undefined,
+        leadgenId: body.leadgen_id ? String(body.leadgen_id) : undefined,
+      })
+      if (!saved) {
+        res.status(400).json({ error: 'A valid email is required in Meta lead payload' })
+        return
+      }
+      capturedIds.push(saved.contactId)
+      if (saved.created) createdCount++
+    }
+
+    if (capturedIds.length > 0) {
+      const now = new Date().toISOString()
+      db.prepare(
+        `UPDATE integrations SET sync_count = sync_count + ?, last_synced_at = ?, updated_at = ? WHERE slug = 'meta_lead_ads'`
+      ).run(capturedIds.length, now, now)
+      logAudit(db, {
+        actorName: 'Meta Lead Ads',
+        action: 'webhook.meta_lead',
+        resourceType: 'contact',
+        resourceId: capturedIds.join(','),
+        details: `Captured ${capturedIds.length} lead(s) via Meta Lead Ads webhook`,
+        ipAddress: req.ip || '',
+      })
+    }
+
+    res.status(createdCount > 0 ? 201 : 200).json({
+      received: true,
+      captured: capturedIds.length,
+      created: createdCount,
+      contactIds: capturedIds,
     })
   })
 
@@ -693,7 +1389,7 @@ export function createSecurityAndIntegrationsRouter(db: DatabaseSync): express.R
     res.json({ id, is_active: nextActive })
   })
 
-  router.post('/webhooks/:id/test', (req: AuthedRequest, res) => {
+  router.post('/webhooks/:id/test', async (req: AuthedRequest, res) => {
     const id = Number(req.params.id)
     const hook = db
       .prepare('SELECT * FROM webhooks WHERE id = ?')
@@ -712,17 +1408,47 @@ export function createSecurityAndIntegrationsRouter(db: DatabaseSync): express.R
     })
     const signature = signWebhookPayload(hook.signing_secret, payload)
 
+    let statusCode = 200
+    let success = 1
+    let responseNote = 'Test event signed & verified'
+
+    const isPlaceholderHost =
+      hook.target_url.includes('example.com') || hook.target_url.includes('pulsecrm-demo')
+    if (!isPlaceholderHost && isSafeExternalUrl(hook.target_url)) {
+      try {
+        const resp = await fetch(hook.target_url, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-PulseCRM-Event': 'webhook.test',
+            'X-PulseCRM-Signature': signature,
+          },
+          body: payload,
+          signal: AbortSignal.timeout(6_000),
+        })
+        statusCode = resp.status
+        success = resp.ok ? 1 : 0
+        responseNote = resp.ok
+          ? `Delivered live (HTTP ${resp.status})`
+          : `Endpoint returned HTTP ${resp.status}`
+      } catch (err) {
+        statusCode = 0
+        success = 0
+        responseNote = `Delivery error: ${err instanceof Error ? err.message : 'Network error'}`
+      }
+    }
+
     const delRes = db
       .prepare(
         `INSERT INTO webhook_deliveries
           (webhook_id, event_name, payload_summary, signature, status_code, success, response_note, delivered_at)
-         VALUES (?, 'webhook.test', 'Test ping with X-PulseCRM-Signature header', ?, 200, 1, 'Test event signed & verified', ?)`
+         VALUES (?, 'webhook.test', 'Test ping with X-PulseCRM-Signature header', ?, ?, ?, ?, ?)`
       )
-      .run(id, signature.slice(0, 26) + '…', now)
+      .run(id, signature.slice(0, 26) + '…', statusCode, success, responseNote, now)
 
     db.prepare(
-      `UPDATE webhooks SET delivery_count = delivery_count + 1, last_status = 200, last_triggered_at = ? WHERE id = ?`
-    ).run(now, id)
+      `UPDATE webhooks SET delivery_count = delivery_count + 1, last_status = ?, last_triggered_at = ? WHERE id = ?`
+    ).run(statusCode, now, id)
 
     logAudit(db, {
       actorId: req.auth?.user?.id ?? 1,
@@ -730,7 +1456,7 @@ export function createSecurityAndIntegrationsRouter(db: DatabaseSync): express.R
       action: 'webhook.tested',
       resourceType: 'webhook',
       resourceId: id,
-      details: `Sent HMAC-SHA256 test event to ${hook.name}`,
+      details: `Sent HMAC-SHA256 test event to ${hook.name} (${responseNote})`,
       ipAddress: req.ip || '',
     })
 

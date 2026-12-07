@@ -14,12 +14,20 @@ import {
   resolveAuthMiddleware,
   securityHeadersMiddleware,
 } from './security.ts'
-import { seedDatabase } from './seed.ts'
+import { initializeCleanWorkspace, seedDatabase } from './seed.ts'
 import { createWebsiteIntakeRouter } from './websiteIntakeRoutes.ts'
 
-export function createApp(dbPath?: string) {
+export function createApp(dbPath?: string, options?: { seedDemo?: boolean }) {
   const db = createDatabase(dbPath)
-  seedDatabase(db, false)
+  const shouldSeedDemo =
+    options?.seedDemo !== undefined
+      ? options.seedDemo
+      : process.env.CRM_SEED_DEMO === 'true'
+  if (shouldSeedDemo) {
+    seedDatabase(db, false)
+  } else {
+    initializeCleanWorkspace(db, false)
+  }
 
   const app = express()
   app.set('etag', false)

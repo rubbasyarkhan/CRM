@@ -70,7 +70,13 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
 
 export const api = {
   getHealth: () =>
-    request<{ status: string; database: string; counts: Record<string, number> }>('/api/health'),
+    request<{
+      status: string
+      database: string
+      storage?: string
+      ephemeral?: boolean
+      counts: Record<string, number>
+    }>('/api/health'),
   getOwners: () => request<Owner[]>('/api/owners'),
   getPipelineStages: () => request<PipelineStage[]>('/api/pipeline-stages'),
   updatePipelineStage: (id: number, data: Partial<PipelineStage>) =>
@@ -465,6 +471,8 @@ export const api = {
     request<{ deleted: boolean; id: number }>(`/api/quotes/${id}`, { method: 'DELETE' }),
 
   // Admin
+  clearAllData: () =>
+    request<{ cleared: boolean; message: string }>('/api/admin/clear-all', { method: 'POST' }),
   resetDemoData: () =>
     request<{ reset: boolean; message: string }>('/api/admin/reset-demo', { method: 'POST' }),
 }

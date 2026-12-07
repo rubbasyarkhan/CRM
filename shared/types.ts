@@ -84,6 +84,7 @@ export interface AuthState {
   activeSessions: number
   activeApiKeys: number
   inboundWebhookToken: string
+  metaVerifyToken?: string
 }
 
 export interface ApiKeyRecord {

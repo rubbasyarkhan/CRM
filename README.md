@@ -33,21 +33,22 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:5173` in your browser. The SQLite database (`data/crm.sqlite`) is automatically initialized and seeded with realistic B2B SaaS demo data on first run.
+Open `http://localhost:5173` in your browser. The SQLite database (`data/crm.sqlite`, via Node.js 22 native `node:sqlite`) starts **100% clean** with zero dummy records and zero pre-connected integrations. Optional sample demo data can be loaded anytime via Settings or `CRM_SEED_DEMO=true`.
 
 ---
 
 ## Deploying to Vercel
 
-PulseCRM includes a pre-configured [vercel.json](vercel.json) and Node.js 22 Serverless API entry point ([api/index.ts](api/index.ts)):
+PulseCRM includes a pre-configured [vercel.json](vercel.json) and Node.js 22 Serverless API entry point ([api/index.js](api/index.js)):
 - Static React 19 + Vite bundle is served globally from `dist/`.
-- All `/api/*` endpoints run as a Node 22 Serverless Function (`server/db.ts` automatically uses `/tmp/pulsecrm.sqlite` on Vercel with automatic schema creation and demo seeding).
+- All `/api/*` endpoints run as a Node 22 Serverless Function (`server/db.ts` uses `/tmp/pulsecrm.sqlite` on Vercel with automatic clean schema initialization — note that `/tmp` on serverless is ephemeral across cold starts; attach PostgreSQL or Turso for permanent cloud persistence).
 - Import `rubbasyarkhan/CRM` into Vercel or run `npx vercel --prod`.
 
-### Website Lead Source Tracking (`outsourceaccountants.com`)
+### Website Lead Source Tracking (`outsourceaccountants.com`) & Meta Lead Ads
 - Dedicated standalone tracked forms at `/bookkeeping-offer/` (`landing_page`) and `/contact/` (`contact_page`) submitting to `POST /api/intake/website-form`.
+- Real **Meta Lead Ads** webhook at `GET /api/webhooks/meta` (Meta verification handshake) and `POST /api/webhooks/meta` (`X-Hub-Signature-256` signature validation + Graph API v21.0 `leadgen_id` fetch), storing leads cleanly across separated `contacts` + `contact_attributions` tables (`lead_type='paid'`, `traffic_source='meta'`).
 - 30-day first-party cookie attribution tracker ([oa-lead-tracker.js](public/oa-lead-tracker.js) + [leadTracking.ts](src/utils/leadTracking.ts)) preserving first-touch `gclid`, `fbclid`, UTMs, landing URL, and referrer across navigation and submitting cross-domain to PulseCRM.
-- Separate `contact_attributions` table via reversible migrations ([migrations.ts](server/migrations.ts)), server-side priority classification ([leadAttribution.ts](server/leadAttribution.ts)), Contacts list attribution columns/filters, and separated Contact Detail attribution view.
+- Separate `contact_attributions` table via reversible migrations ([migrations.ts](server/migrations.ts)), server-side priority classification ([leadAttribution.ts](server/leadAttribution.ts)), Contacts list separated Contact Information & Lead Attribution tables, and separated Contact Detail attribution view.
 
 ---
 

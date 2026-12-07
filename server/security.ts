@@ -301,6 +301,7 @@ export function enforceAuthIfEnabled(db: DatabaseSync) {
       '/webhooks/inbound/lead',
       '/webhooks/calendly',
       '/webhooks/mail/inbound',
+      '/webhooks/meta',
       '/intake/website-form',
     ]
     if (publicPaths.some((p) => req.path === p) || req.path.startsWith('/forms/public/')) {

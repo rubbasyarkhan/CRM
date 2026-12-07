@@ -47,9 +47,12 @@ export function SettingsPage({
   )
   const [health, setHealth] = useState<{
     database: string
+    storage?: string
+    ephemeral?: boolean
     counts: Record<string, number>
   } | null>(null)
   const [resetting, setResetting] = useState(false)
+  const [clearing, setClearing] = useState(false)
 
   // Security Center state
   const [apiKeys, setApiKeys] = useState<ApiKeyRecord[]>([])
@@ -91,10 +94,27 @@ export function SettingsPage({
     onChanged(`Saved "${label}" (${probability}% probability)`)
   }
 
+  async function handleClearAllData() {
+    if (
+      !window.confirm(
+        'Permanently delete ALL contacts, companies, deals, tickets, webhooks, and disconnect all integrations? This gives you a 100% clean workspace.'
+      )
+    ) {
+      return
+    }
+    setClearing(true)
+    try {
+      await api.clearAllData()
+      onChanged('All dummy & CRM records cleared — workspace is now 100% clean')
+    } finally {
+      setClearing(false)
+    }
+  }
+
   async function handleResetDemo() {
     if (
       !window.confirm(
-        'Reset the entire SQLite database back to fresh demo data? Any custom edits will be overwritten.'
+        'Populate the database with sample demo data? Existing records will be replaced.'
       )
     ) {
       return
@@ -102,7 +122,7 @@ export function SettingsPage({
     setResetting(true)
     try {
       await api.resetDemoData()
-      onChanged('Workspace reset to fresh B2B demo dataset')
+      onChanged('Sample demo dataset loaded')
     } finally {
       setResetting(false)
     }
@@ -312,10 +332,32 @@ export function SettingsPage({
               </div>
               <div className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                 {health && (
-                  <div className="sub-text">
-                    Engine: <strong>SQLite (node:sqlite WAL)</strong> · {health.counts.contacts}{' '}
-                    contacts · {health.counts.companies} companies · {health.counts.deals} deals ·{' '}
-                    {health.counts.tickets} tickets
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <div className="sub-text">
+                      Engine: <strong>SQLite (node:sqlite)</strong> · Storage:{' '}
+                      <code>{health.storage ?? 'local SQLite file'}</code>
+                    </div>
+                    <div className="sub-text tabular">
+                      Records: <strong>{health.counts.contacts}</strong> contacts ·{' '}
+                      <strong>{health.counts.companies}</strong> companies ·{' '}
+                      <strong>{health.counts.deals}</strong> deals ·{' '}
+                      <strong>{health.counts.tickets}</strong> tickets
+                    </div>
+                    {health.ephemeral && (
+                      <div
+                        style={{
+                          padding: '8px 10px',
+                          borderRadius: 7,
+                          background: 'var(--amber-soft)',
+                          color: '#92400e',
+                          fontSize: 12.5,
+                        }}
+                      >
+                        Running on Vercel serverless ephemeral <code>/tmp</code> SQLite storage —
+                        connect PostgreSQL (Neon/Supabase) or Turso for permanent cloud persistence across
+                        cold starts.
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -354,18 +396,46 @@ export function SettingsPage({
                   }}
                 >
                   <div>
-                    <div style={{ fontWeight: 600, fontSize: 13 }}>Reset Demo Workspace</div>
-                    <div className="sub-text">Restore clean seeded companies, deals, and timelines</div>
+                    <div style={{ fontWeight: 600, fontSize: 13 }}>Clear All Data (Zero Dummy Data)</div>
+                    <div className="sub-text">
+                      Remove all contacts, deals, webhooks, and disconnect all integrations for a clean workspace
+                    </div>
+                  </div>
+                  <button
+                    id="btn-clear-all-data"
+                    type="button"
+                    className="btn btn-danger btn-sm"
+                    disabled={clearing}
+                    onClick={handleClearAllData}
+                  >
+                    <Trash2 size={13} />
+                    <span>{clearing ? 'Clearing...' : 'Clear All Data'}</span>
+                  </button>
+                </div>
+
+                <div
+                  style={{
+                    paddingTop: 12,
+                    borderTop: '1px solid var(--border-subtle)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 12,
+                  }}
+                >
+                  <div>
+                    <div style={{ fontWeight: 600, fontSize: 13 }}>Load Optional Sample Data</div>
+                    <div className="sub-text">Populate sample records for testing or demonstrations</div>
                   </div>
                   <button
                     id="btn-reset-demo"
                     type="button"
-                    className="btn btn-danger btn-sm"
+                    className="btn btn-secondary btn-sm"
                     disabled={resetting}
                     onClick={handleResetDemo}
                   >
                     <RotateCcw size={13} />
-                    <span>{resetting ? 'Resetting...' : 'Reset Demo Data'}</span>
+                    <span>{resetting ? 'Loading...' : 'Load Sample Data'}</span>
                   </button>
                 </div>
               </div>
